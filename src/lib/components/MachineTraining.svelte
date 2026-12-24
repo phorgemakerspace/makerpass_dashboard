@@ -10,7 +10,7 @@
 <section class="panel stack mb-6">
 	<div class="row">
 		<h2 class="subheading">Machine training</h2>
-		<span class="tag">{training.requirements.length ? (training.manual ? 'Required for QR jobs' : 'Required for RFID') : 'No training required'}</span>
+		<span class="tag">{training.requirements.length ? (training.manual ? 'Required for QR jobs' : training.qr ? 'Required for QR access' : 'Required for RFID') : 'No training required'}</span>
 	</div>
 	<div class="grid lg:grid-cols-2 gap-6">
 		<div class="stack">
@@ -54,7 +54,7 @@
 					{/each}
 					<form method="POST" action="?/training" use:enhance={() => async ({ update }) => update({ reset: false })} class="row pt-3 border-t">
 						<input type="hidden" name="member" value={member.id}/>
-						<button class="secondary" name="operation" value="preview">{training.manual ? 'Check job logging' : 'Check RFID access'}</button>
+						<button class="secondary" name="operation" value="preview">{training.manual ? 'Check job logging' : training.qr ? 'Check QR eligibility' : 'Check RFID access'}</button>
 						<a class="textlink" href="/users/{member.id}">Member profile →</a>
 					</form>
 					{#if preview?.member === selected}

@@ -15,9 +15,10 @@
 	{#if !data.email}
 		<section class="panel stack max-w-md mx-auto">
 			<h1 class="heading">Sign in</h1>
-			<p class="muted">Use the email on your membership or ticket. Guests are welcome.</p>
+			<p class="muted">{data.display ? 'Sign in to use this resource. Scan the display again if the code expires.' : 'Use the email on your membership or ticket. Guests are welcome.'}</p>
 			{#if !useCode && !form?.email}
 				<form class="stack" action="?/login" method="POST" use:enhance>
+					<input type="hidden" name="display" value={data.display || ''}/>
 					<input type="hidden" name="learn" value={data.learn || ''}/>
 					<input type="hidden" name="machine" value={data.machine || ''}/>
 					<input type="hidden" name="event" value={data.event || ''}/>
@@ -29,6 +30,7 @@
 				<p class="muted">Guests and members who forgot a password can use a code. Members can set a new password after signing in.</p>
 			{:else if !data.mail || form?.email || manual}
 				<form method="POST" action="?/verify" use:enhance class="stack">
+					<input type="hidden" name="display" value={data.display || ''}/>
 					<input type="hidden" name="learn" value={data.learn || ''}/>
 					<input type="hidden" name="machine" value={data.machine || ''}/>
 					<input type="hidden" name="event" value={data.event || ''}/>
@@ -59,12 +61,20 @@
 		<div class="grid md:grid-cols-2 gap-5 items-start">
 			<div class="stack">
 				{#if data.member}
+					{#each data.activeSessions as session}
+						<section class="panel stack">
+							<span class="eyebrow">Active session</span>
+							<h2 class="subheading">{session.name}</h2>
+							<p class="muted">Started {when(session.session_start,data.timezone)}</p>
+							<a class="action" href="/use/{session.resource_id}">View or end session</a>
+						</section>
+					{/each}
 					<AccountOnboarding {data}/>
 					<section class="panel stack">
 						<h2 class="subheading">Membership</h2>
 						<p>{data.member.plan || 'Membership'} · {data.member.billing}</p>
 						{#if data.member.periodEnd}<p class="muted">{data.member.ending ? 'Scheduled end' : 'Billing period end'} · {when(data.member.periodEnd,data.timezone)}</p>{/if}
-						<p class="muted">Card access · {data.member.access}</p>
+						<p class="muted">Resource access · {data.member.access}</p>
 						{#if data.member.linked}
 							<form method="POST" action="?/billing" class="flex flex-wrap gap-2">
 								<button class="secondary">Manage billing &amp; renewal</button>

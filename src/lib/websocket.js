@@ -1,4 +1,5 @@
 import { WebSocketServer } from 'ws';
+import { qrAccess } from './server/qr-access.js';
 import { scanCard } from './access.js';
 import { adminDb, resourceDb, logDb } from './database.js';
 
@@ -66,7 +67,11 @@ class RFIDWebSocketServer {
 
 	handleMessage(ws, message) {
 		try {
+			if (ws.qrKey) return qrAccess.receive(ws,message);
 			switch (message.type) {
+				case 'qr_auth':
+					qrAccess.connect(ws,message);
+					break;
 				case 'auth_device':
 				case 'device_auth': // Support both formats for compatibility
 					this.authenticateDevice(ws, message);
@@ -121,7 +126,7 @@ class RFIDWebSocketServer {
 
 		// Verify resource exists
 		const resource = resourceDb.getByResourceId(resourceId);
-		if (!resource || resource.manual_usage) {
+		if (!resource || resource.manual_usage || resource.qr_access) {
 			ws.send(JSON.stringify({ 
 				type: 'auth_error', 
 				message: 'Invalid resource ID' 
@@ -265,7 +270,7 @@ class RFIDWebSocketServer {
 
 		const session_id = Number(message.session_id);
 		const device = this.devices.get(ws.resourceId);
-		if (!Number.isSafeInteger(session_id) || session_id <= 0 || !logDb.endSession(session_id, device.resourceId)) {
+		if (resourceDb.getById(device.resourceId)?.qr_access || !Number.isSafeInteger(session_id) || session_id <= 0 || !logDb.endSession(session_id, device.resourceId)) {
 			ws.send(JSON.stringify({ type: 'error', message: 'No matching active session' }));
 			return;
 		}

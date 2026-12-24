@@ -197,7 +197,7 @@ function initializeDatabase() {
 	const logColumns = new Set(db.pragma('table_info(access_logs)').map(column => column.name));
 	for (const [name, type] of Object.entries({
 		session_start: 'DATETIME', session_end: 'DATETIME', usage_minutes: 'INTEGER DEFAULT 0',
-		session_id: 'TEXT', user_name: 'TEXT', access_granted: 'BOOLEAN NOT NULL DEFAULT FALSE'
+		access_method: "TEXT NOT NULL DEFAULT 'rfid'", session_id: 'TEXT', user_name: 'TEXT', access_granted: 'BOOLEAN NOT NULL DEFAULT FALSE'
 	})) {
 		if (!logColumns.has(name)) db.exec(`ALTER TABLE access_logs ADD COLUMN ${name} ${type}`);
 	}
@@ -310,6 +310,18 @@ function initializeDatabase() {
 
 	initializeCommunity(db);
 	initializeOperations(db);
+	if (!db.pragma('table_info(resources)').some(c => c.name === 'qr_access')) {
+		db.exec('ALTER TABLE resources ADD COLUMN qr_access INTEGER NOT NULL DEFAULT 0 CHECK (qr_access=0 OR (manual_usage=0 AND require_card_present=0))');
+	}
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS qr_controllers (
+			resource_id INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,
+			digest TEXT NOT NULL
+		);
+		CREATE TRIGGER IF NOT EXISTS unpair_qr AFTER UPDATE OF qr_access,type ON resources
+			WHEN NEW.qr_access != OLD.qr_access OR NEW.type != OLD.type
+			BEGIN DELETE FROM qr_controllers WHERE resource_id=OLD.id; END;
+	`);
 }
 
 export function unassignedCard() {
@@ -439,8 +451,8 @@ export const resourceDb = {
 		const db = getDb();
 		const resourceId = generateResourceId();
 		const stmt = db.prepare(`
-			INSERT INTO resources (resource_id, name, type, enabled, connection_status, require_card_present, category, manual_usage)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO resources (resource_id, name, type, enabled, connection_status, require_card_present, category, manual_usage, qr_access)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`);
 		return { 
 			...stmt.run(
@@ -449,9 +461,10 @@ export const resourceDb = {
 				resource.type,
 				resource.enabled !== false ? 1 : 0,
 				resource.connection_status || 'offline',
-				resource.require_card_present && !resource.manual_usage ? 1 : 0,
+				resource.require_card_present && !resource.manual_usage && !resource.qr_access ? 1 : 0,
 				resource.category || null,
-				resource.type === 'machine' && resource.manual_usage ? 1 : 0
+				resource.type === 'machine' && resource.manual_usage ? 1 : 0,
+				resource.qr_access ? 1 : 0
 			), 
 			resourceId 
 		};
@@ -465,16 +478,17 @@ export const resourceDb = {
 				type = ?, 
 				enabled = ?, 
 				require_card_present = ?, 
-				category = ?, manual_usage = ?
+				category = ?, manual_usage = ?, qr_access = ?
 			WHERE id = ?
 		`);
 		return stmt.run(
 			resource.name, 
 			resource.type,
 			resource.enabled ? 1 : 0,
-			resource.require_card_present && !resource.manual_usage ? 1 : 0,
+			resource.require_card_present && !resource.manual_usage && !resource.qr_access ? 1 : 0,
 			resource.category || null,
 			resource.type === 'machine' && resource.manual_usage ? 1 : 0,
+			resource.qr_access ? 1 : 0,
 			id
 		);
 	},
@@ -846,6 +860,11 @@ export const maintenanceDb = {
 
 // Database operations for user-resource permissions
 export const permissionDb = {
+	hasQrAccess(userId) {
+		return !!getDb().prepare(`SELECT 1 FROM user_resources p JOIN resources r ON r.id=p.resource_id
+			WHERE p.user_id=? AND r.qr_access=1`).get(userId);
+	},
+
 	getUserPermissions(userId) {
 		const db = getDb();
 		return db.prepare(`
@@ -912,9 +931,9 @@ export const logDb = {
 		const stmt = db.prepare(`
 			INSERT INTO access_logs (
 				user_id, resource_id, rfid, success, access_granted, reason, 
-				session_id, session_start, session_end, usage_minutes, user_name
+				session_id, session_start, session_end, usage_minutes, user_name, access_method
 			) 
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`);
 		return stmt.run(
 			log.user_id || null,
@@ -927,13 +946,13 @@ export const logDb = {
 			log.session_start || null,
 			log.session_end || null,
 			log.usage_minutes || 0,
-			log.user_name || null
+			log.user_name || null, log.access_method || 'rfid'
 		);
 	},
 
-	startSession(userId, resourceId, rfid) {
+	startSession(userId, resourceId, rfid, method = 'rfid') {
 		return this.create({
-			user_id: userId, resource_id: resourceId, rfid, success: true,
+			user_id: userId, resource_id: resourceId, rfid, access_method: method, success: true,
 			reason: 'Session started', session_start: new Date().toISOString()
 		});
 	},
@@ -948,7 +967,7 @@ export const logDb = {
 				WHERE id = @logId AND resource_id = @resourceId
 					AND session_start IS NOT NULL AND session_end IS NULL
 					AND (@endingUserId IS NULL OR user_id = @endingUserId)
-				RETURNING user_id, resource_id, rfid
+				RETURNING user_id, resource_id, rfid, access_method
 			`).get({ end, logId, resourceId, endingUserId });
 			if (!session) return false;
 

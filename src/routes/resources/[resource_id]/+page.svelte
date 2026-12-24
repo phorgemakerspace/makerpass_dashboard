@@ -243,6 +243,29 @@
 			</div>
 		</div>
 
+		{#if data.resource.qr_access}
+			<section class="panel stack mb-6">
+				<div class="row"><h2 class="subheading">Rotating QR display</h2><span class="tag">{data.paired ? 'Key issued' : 'Setup required'}</span></div>
+				<p class="muted">Use this resource’s key to connect its ESP32. MakerPass sends a single-use link every 30 seconds. Members confirm on their phone.</p>
+				{#if data.socket}
+					<p class="text-sm break-all">WebSocket · <code>{data.socket}</code><br/>Resource ID · <code>{data.resource.resource_id}</code></p>
+				{:else}
+					<p class="problem">Set the server’s ORIGIN to the public HTTPS address to enable pairing.</p>
+				{/if}
+				{#if form?.secret}
+					<div class="notice">
+						<strong>Copy this controller key now. It is shown once.</strong>
+						<code class="block break-all select-all my-2">{form.secret}</code>
+						Keep this key in the controller. Never display it in a QR code.
+					</div>
+				{/if}
+				<form method="POST" action="?/pair" use:enhance={({cancel}) => {
+					if (data.paired && !confirm('Disconnect the current controller and replace its key?')) cancel();
+				}}>
+					<button class="secondary" disabled={!data.socket}>{data.paired ? 'Replace controller key' : 'Generate controller key'}</button>
+				</form>
+			</section>
+		{/if}
 		{#if data.training}
 			{#key data.resource.id}
 				<MachineTraining training={data.training} preview={form?.preview}/>
@@ -306,7 +329,7 @@
 								<dd class="text-sm text-gray-900">{data.resource.category}</dd>
 							</div>
 						{/if}
-						{#if data.resource.type === 'machine' && !data.resource.manual_usage}
+						{#if data.resource.type === 'machine' && !data.resource.manual_usage && !data.resource.qr_access}
 							<div>
 								<dt class="text-sm font-medium text-gray-500">Card Required During Use</dt>
 								<dd class="text-sm text-gray-900">{data.resource.require_card_present ? 'Yes' : 'No'}</dd>

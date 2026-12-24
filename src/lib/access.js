@@ -12,6 +12,8 @@ export function needsTraining(memberId, resourceId) {
 
 const messages = {
 	invalid_resource: 'Resource not found',
+	qr_required: 'Scan the code on the controller',
+	session_active: 'You already have a session on this machine',
 	waiver_required: 'Required waiver incomplete',
 	training_required: 'Required machine training incomplete',
 	manual_tracking: 'This machine uses QR job tracking',
@@ -22,6 +24,32 @@ const messages = {
 	access_not_permitted: 'Access not granted for this resource',
 	machine_in_use: 'Machine is in use by another user'
 };
+
+// Both physical credentials and signed-in members use the same start policy.
+function denial(resource, user, active, method, ending = false) {
+	if (!resource) return 'invalid_resource';
+	if (resource.manual_usage) return 'manual_tracking';
+	if (resource.qr_access && method === 'rfid') return 'qr_required';
+	if (!resource.qr_access && method === 'qr') return 'invalid_resource';
+	if (!resource.enabled) return 'resource_disabled';
+	if (!user) return 'invalid_rfid';
+	if (!user.enabled || user.archived_at) return 'user_disabled';
+	if (!membershipAllowsAccess(user)) return 'subscription_inactive';
+	if (!permissionDb.hasAccess(user.id,resource.id)) return 'access_not_permitted';
+	if (!ending) {
+		if (needsWaiver(user.id)) return 'waiver_required';
+		if (resource.type === 'machine' && needsTraining(user.id,resource.id)) return 'training_required';
+	}
+	if (active && active.user_id !== user.id) return 'machine_in_use';
+	if (active && method === 'qr') return 'session_active';
+	return null;
+}
+
+export function phoneDecision(resource, user) {
+	const active = resource?.type === 'machine' ? logDb.getActiveSession(resource.id) : null;
+	const reason = denial(resource,user,active,'qr');
+	return { granted: !reason, reason, message: messages[reason] || 'Access granted' };
+}
 
 // HTTP readers perform a straight access check. WebSocket machines also
 // toggle the caller's session. Keep the decision and its audit record atomic.
@@ -52,23 +80,10 @@ function evaluateCard(resourceId, card, manageSession, preview) {
 			return { type: success ? 'access_granted' : 'access_denied', reason, message: messages[reason], user: user?.name };
 		}
 
-		if (!resource) return record(false, 'invalid_resource');
-		if (resource.manual_usage) return record(false, 'manual_tracking');
-		if (!resource.enabled) return record(false, 'resource_disabled');
-		if (!user) return record(false, 'invalid_rfid');
-		if (!user.enabled || user.archived_at) return record(false, 'user_disabled');
-		if (!membershipAllowsAccess(user)) return record(false, 'subscription_inactive');
-		if (!permissionDb.hasAccess(user.id, resource.id)) return record(false, 'access_not_permitted');
-
-		// Changes to requirements apply to the next start, never the operator's stop scan.
-		const active = resource.type === 'machine' ? logDb.getActiveSession(resource.id) : null;
-		if (!(manageSession && active?.user_id === user.id)) {
-			if (needsWaiver(user.id)) return record(false, 'waiver_required');
-			if (resource.type === 'machine' && needsTraining(user.id, resource.id)) return record(false, 'training_required');
-		}
-
+		const active = resource?.type === 'machine' ? logDb.getActiveSession(resource.id) : null;
+		const reason = denial(resource,user,active,'rfid',manageSession && active?.user_id === user?.id);
+		if (reason) return record(false,reason);
 		if (resource.type === 'machine') {
-			if (active && active.user_id !== user.id) return record(false, 'machine_in_use');
 			if (manageSession) {
 				if (active) {
 					logDb.endSession(active.id, resource.id, user.id);

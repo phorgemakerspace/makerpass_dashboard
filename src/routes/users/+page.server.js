@@ -8,6 +8,7 @@ export function load() {
 		users: getDb().prepare(`
 			SELECT EXISTS(SELECT 1 FROM pending_waivers p WHERE p.member_id=u.id AND p.required=1) AS needs_waiver,
 				EXISTS(SELECT 1 FROM pending_waivers p WHERE p.member_id=u.id) AS unsigned,
+				EXISTS(SELECT 1 FROM user_resources p JOIN resources r ON r.id=p.resource_id WHERE p.user_id=u.id AND r.qr_access=1) qr_assigned,
 				u.id, u.name, u.email, u.rfid, u.enabled, u.archived_at, u.customer_id,
 				u.subscription_type, u.subscription_status, u.subscription_expires,
 				(u.subscription_status IN ('active','trialing') AND u.cancel_at_period_end=0 AND

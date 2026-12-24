@@ -21,7 +21,7 @@
 		if (member.archived_at) return false;
 		switch (group) {
 			case 'Unsigned waivers': return !!member.unsigned;
-			case 'Needs card': return !hasCard(member);
+			case 'Needs card': return !hasCard(member) && !member.qr_assigned;
 			case 'On hold': return !member.enabled;
 			case 'Billing hold': return accessLabel(member) === 'Billing hold';
 			case 'Renewing soon': return !!member.renewing;

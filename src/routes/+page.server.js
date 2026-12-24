@@ -1,8 +1,12 @@
+import { qrAccess } from '$lib/server/qr-access.js';
 import { userDb, resourceDb, logDb, maintenanceDb, adminDb } from '$lib/database.js';
 
 export async function load() {
 	const users = userDb.getAll().filter(user => !user.archived_at);
 	const resources = resourceDb.getAll();
+	for (const r of resources) {
+		if (r.qr_access) r.connection_status = qrAccess.online(r.resource_id) ? 'online' : 'offline';
+	}
 	const recentLogs = logDb.getAll({ limit: 10, attemptsOnly: true });
 	const activeSessions = logDb.getAllActiveSessions();
 	const maintenanceAlerts = maintenanceDb.getAllMaintenanceAlerts();

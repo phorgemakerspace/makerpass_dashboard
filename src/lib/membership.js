@@ -12,7 +12,7 @@ export function accessLabel(member) {
 	if (!member.enabled) return 'On hold';
 	if (!membershipAllowsAccess(member)) return 'Billing hold';
 	if (member.needs_waiver) return 'Waiver required';
-	if (!hasCard(member)) return 'Needs card';
+	if (!hasCard(member)) return member.qr_assigned ? 'QR access' : 'Needs card';
 	return 'Enabled';
 }
 

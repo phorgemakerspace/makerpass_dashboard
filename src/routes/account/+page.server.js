@@ -4,7 +4,7 @@ import { waiverHistory, completeWaiver } from '$lib/server/waivers.js';
 import { completions } from '$lib/server/lms.js';
 import { needsWaiver } from '$lib/access.js';
 import { fail, redirect } from '@sveltejs/kit';
-import { getDb, adminDb } from '$lib/database.js';
+import { getDb, adminDb, permissionDb } from '$lib/database.js';
 import { logActivity } from '$lib/server/members.js';
 import { action, paidCheckout } from '$lib/server/community.js';
 import { getStripeClient } from '$lib/server/stripe.js';
@@ -34,7 +34,7 @@ function authenticated(fn) {
 export async function load({ cookies, url }) {
 	const session = portalSession(cookies);
 	const event = Number(url.searchParams.get('event')) || null;
-	if (!session) return { event, learn:url.searchParams.get('learn'), codeMode: url.searchParams.get('code') === '1', machine: url.searchParams.get('machine'), mail: mailReady() };
+	if (!session) return { event, display:url.searchParams.get('display'), learn:url.searchParams.get('learn'), codeMode: url.searchParams.get('code') === '1', machine: url.searchParams.get('machine'), mail: mailReady() };
 	const { member, email } = session;
 	const stripe = getStripeClient();
 	let tickets = attendeeTickets(email, member?.id ?? null);
@@ -47,12 +47,15 @@ export async function load({ cookies, url }) {
 	}
 	return {
 		email, timezone: adminDb.getTimezone(),
+		activeSessions:member && getDb().prepare(`SELECT r.name,r.resource_id,l.session_start FROM access_logs l
+			JOIN resources r ON r.id=l.resource_id WHERE l.user_id=? AND l.access_method='qr'
+			AND l.session_start IS NOT NULL AND l.session_end IS NULL ORDER BY l.id DESC`).all(member.id),
 		waivers: member && waiverHistory(member.id),
 		available: member && getDb().prepare("SELECT course FROM courses WHERE status='published'").all().map(c => c.course),
 		training: member && completions(member.id), machineTraining: member && memberTraining(member.id),
 		member: member && {
 			hasPassword: hasPassword(member.id), name: member.name, address: member.address, billing: billingLabel(member), plan: member.subscription_type,
-			access: accessLabel({ ...member, needs_waiver: needsWaiver(member.id) }), periodEnd: member.subscription_expires, ending: member.cancel_at_period_end,
+			access: accessLabel({ ...member, qr_assigned: permissionDb.hasQrAccess(member.id), needs_waiver: needsWaiver(member.id) }), periodEnd: member.subscription_expires, ending: member.cancel_at_period_end,
 			linked: !!(stripe && member.customer_id), restart: canRestart(member) && !!paidCheckout()
 		},
 		subscribed: !!getDb().prepare('SELECT 1 FROM subscriptions WHERE email=? AND enabled=1').get(email),
@@ -63,6 +66,12 @@ export async function load({ cookies, url }) {
 
 function finishLogin(cookies,url,token,data) {
 	setPortalCookie(cookies,url,token);
+	const display = String(data.get('display') || '');
+	if (/^[a-z0-9_-]{1,64}$/i.test(display)) {
+		const [key,code] = (cookies.get('display_scan') || '').split('.');
+		cookies.delete('display_scan',{path:'/account'});
+		redirect(303,'/use/'+display+(key === display && code ? '?code='+encodeURIComponent(code) : ''));
+	}
 	const machine = String(data.get('machine') || '');
 	if (/^[a-z0-9_-]{1,64}$/i.test(machine)) redirect(303, '/job/' + machine);
 	const learn = String(data.get('learn') || '');

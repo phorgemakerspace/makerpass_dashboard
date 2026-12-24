@@ -1,6 +1,6 @@
 # MakerPass
 
-MakerPass is a SvelteKit and SQLite dashboard for a makerspace. Staff manage member records, RFID cards, access to doors and machines, maintenance, Stripe billing, classes, event tickets and newsletter consent.
+MakerPass is a SvelteKit and SQLite dashboard for a makerspace. Staff manage member records, phone and RFID access to doors and machines, maintenance, Stripe billing, classes, event tickets and newsletter consent.
 
 ## Run locally
 
@@ -87,19 +87,29 @@ A signed Stripe subscription or subscription Checkout event triggers a refresh o
 - Without SMTP or when a link expires, use **Members → member profile → Welcome email → Create account link** and send the personalized message from Gmail only to the address on file. A new link replaces the previous one.
 - At `/account`, sign in with a password or choose **Use a one-time code**. Guests can continue to use codes. To recover a password, sign in with a code and choose **Change password** within ten minutes. Setting a password revokes other member sessions. Changing a member's email removes their password and invitations. Issue a new link to the new address.
 
-## Require training for an RFID machine
+## Rotating QR access
+
+Run `npm run demo:qr` with Node 24 to try an isolated, loopback-only demonstration at [the simulated displays](http://127.0.0.1:3210/demo). Use a separate browser profile or private window to keep local sign-ins separate. The page shows a temporary member login and two clickable displays. Click a code on the same computer to simulate scanning it. A phone cannot reach a loopback address on a different device. Restarting the demo creates a fresh test database. No ESP32 is needed for the demonstration.
+
+1. Choose **Rotating QR display** in **Resources → Add Resource** or **Edit**. Existing resources keep their mode. A rotating display accepts signed-in members without RFID cards. A printed job label only records manual time.
+2. Under **Details**, generate a key and configure the ESP32 using the [display protocol](API.md#rotating-qr-displays). Use a single production Node process with an HTTPS origin reachable from phones. Changes to the resource type or access method clear the pairing. Replace a controller key when the device is idle.
+3. Assign permissions in the member profile. Holds, subscription state, required waivers and course requirements apply. A member scans the display, checks the resource name and chooses **Unlock door** or **Start session**. Expired or previously used links require another scan. A live code can still be shared during its 30-second lifetime.
+4. The session page shows elapsed time. Open **My account → View or end session** to return later. A stop is only recorded when confirmed by the paired device. The original access-log session owns the usage time for maintenance. No additional manual job entry is needed.
+5. A disconnected device cannot confirm a stop. Check the equipment locally, reconnect the controller and reconcile the session. Never rely on the web page as a safety stop.
+
+## Require training for a machine
 
 1. Go to **Resources → Details → Machine training → Require a course**. Choose a published course from the Learning studio. Every listed course is required for new access. Existing machines start with no requirements. A requirement takes effect immediately.
 2. Assign the machine to the member through their profile. Training never adds permissions by itself. The portal lists required training for assigned machines. Reader checks use local certification status at the time of the scan.
 3. For equivalent in-person instruction, select an assigned member on the machine page or open their member profile. Use **Mark trained** and optionally enter the instructor or a reference. Staff verification applies only to that machine and requirement. The member history records approvals and removals. Removing a staff approval preserves a matching LMS completion.
-4. Use **Check RFID access** to preview the selected member’s next access decision. This does not log an attempt, start a session or send a command to the reader. An active operator can still end a session after training requirements change.
+4. Use **Check QR eligibility** or **Check RFID access** to preview the selected member’s next access decision. This does not log an attempt, start a session or send a command to the reader. An active operator can still end a session after training requirements change.
 5. Removing a course requirement clears its manual approvals. For retraining, add the new versioned course ID before removing the previous one. Keep course identifiers stable and do not reuse an ID for different content.
 
 The built-in introduction (`getting-started-v1`) is self-reported and intended for demonstration. Publish appropriate training for real machines.
 
 ## Machines without interlocks
 
-Choose **Resources → Add Resource** or edit an existing machine. Select **Log job time with a QR label**. End any active machine session first. Existing readers remain in RFID mode by default. A QR machine rejects reader scans.
+Choose **Resources → Add Resource** or edit an existing machine. Select **Printed QR label · job time only**. End any active machine session first. Existing readers remain in RFID mode by default. A printed label cannot unlock or enable anything.
 
 Under **Machine training**, add the required courses just as you would for an RFID machine. All signed-in, non-archived members can report QR jobs without individual RFID permissions. Missing training replaces the form with a course link and is checked again at submission. Choose **Open training** to launch the requested course and **Return to job log** to resume. An LMS completion applies to every machine using that exact course ID. A resource-level staff approval applies only to one machine. Use **Check job logging** to preview the result.
 
@@ -114,7 +124,7 @@ Go to **Members → Waivers & welcome** or use the link in Settings.
 
 - Publish your own approved text as an optional waiver first. Members review it in **My account**, check the agreement box and type their name. The saved record includes the version, statement, signer, account email and time. Members and staff can print the signed copy.
 - On a member profile, expand an unsigned waiver, record the signer and date, then attach a signed PDF, PNG or JPEG up to 5 MiB or enter the existing record location. Confirm that the document covers the displayed terms. Staff can download the original or void a mistaken completion. Attachments live in SQLite, so protect backups and allow at least 6 MiB request bodies at the proxy. File format checks are basic and do not scan for malware.
-- Use the **Unsigned waivers** filter and review outstanding counts before selecting **Require for RFID**. Each required waiver immediately blocks new door and machine access for everyone missing that version. Making a waiver optional removes that condition. Revising a document keeps its history and requests fresh signatures. Retiring it removes it from new signings. A running machine can still end its session.
+- Use the **Unsigned waivers** filter and review outstanding counts before selecting **Require for access**. Each required waiver immediately blocks new RFID and rotating QR access for everyone missing that version. Making a waiver optional removes that condition. Revising a document keeps its history and requests fresh signatures. Retiring it removes it from new signings. A running machine can still end its session.
 - Customize the welcome subject and text using `{{name}}`, `{{account}}` and `{{events}}`. Preview the saved message on a profile, copy it for Gmail and mark it sent. With SMTP configured, staff can queue a welcome manually or enable automatic welcomes for staff-created members. New Stripe subscription welcomes run independently of the staff enrollment toggle. Bulk sync and existing members are excluded. The production worker checks the recipient before delivery. Check sending or failed messages before retrying. Welcomes never subscribe members to newsletters.
 
 ## Integrated learning
@@ -134,7 +144,7 @@ The optional final quiz supports 2–6 choices per question and one correct answ
 
 ### Certification and reports
 
-**Certifications** lists current records, serials and validity. **Record equivalent training** requires evidence and issues a certificate across every linked machine. Administrators can revoke a course certificate with a reason. An independent resource-level sign-off still counts until it expires or staff remove it. Both new sign-offs and course certificates use the course duration (0 means no expiry). Expired or revoked certificates require fresh training or verification. Revocation is not a membership hold. Use a hold to suspend all new RFID access.
+**Certifications** lists current records, serials and validity. **Record equivalent training** requires evidence and issues a certificate across every linked machine. Administrators can revoke a course certificate with a reason. An independent resource-level sign-off still counts until it expires or staff remove it. Both new sign-offs and course certificates use the course duration (0 means no expiry). Expired or revoked certificates require fresh training or verification. Revocation is not a membership hold. Use a hold to suspend all new RFID and rotating QR access.
 
 Members can print certificates for published courses. **Reports** shows current progress, quiz attempts and latest scores for non-archived members. A new training cycle replaces the prior progress and certificate in the register. Issuance, feedback, revocation and role changes remain in member activity. Dates are shown in UTC.
 

@@ -41,7 +41,7 @@ function selection(filters) {
 export function readLogs(db, filters) {
 	const { where, params } = selection(filters);
 	return db.prepare(`
-		SELECT al.id, al.user_id, al.rfid, al.success, al.reason, al.session_id,
+		SELECT al.id, al.user_id, al.rfid, al.access_method, al.success, al.reason, al.session_id,
 			al.session_start, al.session_end, al.timestamp,
 			CASE WHEN al.session_start IS NOT NULL THEN al.usage_minutes ELSE 0 END AS usage_minutes,
 			COALESCE(u.name, al.user_name) AS user_name, u.email AS user_email,

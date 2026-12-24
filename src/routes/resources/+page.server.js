@@ -1,4 +1,5 @@
-import { fail, redirect } from '@sveltejs/kit';
+import { qrAccess } from '$lib/server/qr-access.js';
+import { fail } from '@sveltejs/kit';
 import { resourceDb, adminDb, logDb, getDb } from '$lib/database.js';
 
 export async function load() {
@@ -6,6 +7,7 @@ export async function load() {
 	
 	// Enhance resources with session/access data
 	const enhancedResources = resources.map(resource => {
+		if (resource.qr_access) resource.connection_status = qrAccess.online(resource.resource_id) ? 'online' : 'offline';
 		if (resource.type === 'machine') {
 			const requiredCourses = getDb().prepare('SELECT COUNT(*) n FROM machine_requirements WHERE resource_id=?').get(resource.id).n;
 			// For machines, get active session data
@@ -58,7 +60,10 @@ export const actions = {
 		const name = data.get('name');
 		const type = data.get('type');
 		const category = data.get('category') || null;
-		const manual = type === 'machine' && data.get('manual_usage') === 'on';
+		const mode = data.get('mode') || (data.get('manual_usage') === 'on' ? 'manual' : 'rfid');
+		if (!['qr','rfid','manual'].includes(mode) || (mode === 'manual' && type !== 'machine'))
+			return fail(400,{ error:'Choose a valid access method.' });
+		const manual = mode === 'manual';
 		const requireCardPresent = data.get('require_card_present') === 'on';
 
 		if (!name || !type) {
@@ -78,7 +83,7 @@ export const actions = {
 				name,
 				type,
 				category,
-				manual_usage: manual,
+				manual_usage: manual, qr_access: mode === 'qr',
 				require_card_present: requireCardPresent
 			});
 			
@@ -98,7 +103,11 @@ export const actions = {
 		}
 
 		try {
+			const current = resourceDb.getById(id);
+			if (current && (qrAccess.busy(current.resource_id) || logDb.getActiveSession(id)))
+				return fail(409,{ error:'End the session before deleting this resource.' });
 			resourceDb.delete(id);
+			if (current) qrAccess.disconnect(current.resource_id);
 			return { success: true, message: 'Resource deleted successfully' };
 		} catch (error) {
 			console.error('Delete resource error:', error);
@@ -112,7 +121,10 @@ export const actions = {
 		const name = data.get('name');
 		const type = data.get('type');
 		const category = data.get('category') || null;
-		const manual = type === 'machine' && data.get('manual_usage') === 'on';
+		const mode = data.get('mode') || (data.get('manual_usage') === 'on' ? 'manual' : 'rfid');
+		if (!['qr','rfid','manual'].includes(mode) || (mode === 'manual' && type !== 'machine'))
+			return fail(400,{ error:'Choose a valid access method.' });
+		const manual = mode === 'manual';
 		const requireCardPresent = data.get('require_card_present') === 'on';
 
 		if (!id || !name || !type) {
@@ -134,19 +146,24 @@ export const actions = {
 				return fail(404, { error: 'Resource not found' });
 			}
 
-			if ((type !== currentResource.type || manual !== !!currentResource.manual_usage) &&
-				logDb.getActiveSession(id)) return fail(409, { error: 'End the active session before changing tracking.' });
+			const changed = type !== currentResource.type || manual !== !!currentResource.manual_usage ||
+				(mode === 'qr') !== !!currentResource.qr_access;
+			if (qrAccess.busy(currentResource.resource_id) || (changed && logDb.getActiveSession(id))) return fail(409, { error: 'End the active session before changing tracking.' });
 			if (type !== 'machine' && getDb().prepare('SELECT 1 FROM machine_requirements WHERE resource_id=?').get(id))
 				return fail(409, { error: 'Remove training requirements in machine Details before changing to a door.' });
 			resourceDb.update(id, {
 				name,
 				type,
 				category,
-				manual_usage: manual,
+				manual_usage: manual, qr_access: mode === 'qr',
 				require_card_present: requireCardPresent,
 				enabled: currentResource.enabled // Preserve current enabled status
 			});
 			
+			if (changed) {
+				qrAccess.disconnect(currentResource.resource_id);
+				resourceDb.updateConnectionStatus(currentResource.resource_id,'offline');
+			}
 			return { success: true, message: 'Resource updated successfully' };
 		} catch (error) {
 			console.error('Update resource error:', error);
@@ -164,7 +181,9 @@ export const actions = {
 		}
 
 		try {
+			const current = resourceDb.getById(id);
 			resourceDb.updateStatus(id, enabled);
+			if (current?.qr_access) qrAccess.refresh(current.resource_id);
 			return { success: true, message: `Resource ${enabled ? 'enabled' : 'disabled'} successfully` };
 		} catch (error) {
 			console.error('Toggle status error:', error);

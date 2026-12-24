@@ -8,7 +8,7 @@
 		<h2 class="subheading">My waivers</h2>
 		{#each data.waivers.pending as w}
 			<details class="border-t pt-3">
-				<summary>{w.title} · v{w.revision} <span class="tag">{w.required ? 'Required for RFID' : 'Optional'}</span></summary>
+				<summary>{w.title} · v{w.revision} <span class="tag">{w.required ? 'Required for access' : 'Optional'}</span></summary>
 				<p class="whitespace-pre-wrap break-words my-5">{w.body}</p>
 				<form method="POST" action="?/sign" class="stack">
 					<input type="hidden" name="waiver" value={w.id}/>

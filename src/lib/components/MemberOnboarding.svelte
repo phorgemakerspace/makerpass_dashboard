@@ -16,7 +16,7 @@
 	<div class="row"><h2 class="subheading">Waivers</h2><a class="textlink" href="/onboarding">Manage templates</a></div>
 	{#each data.waivers.pending as w}
 		<details class="border-t pt-3">
-			<summary class="cursor-pointer font-medium">{w.title} · v{w.revision} <span class="tag">{w.required ? 'Required for RFID' : 'Unsigned'}</span></summary>
+			<summary class="cursor-pointer font-medium">{w.title} · v{w.revision} <span class="tag">{w.required ? 'Required for access' : 'Unsigned'}</span></summary>
 			<p class="my-3 muted whitespace-pre-wrap break-words">{w.body}</p>
 			{#if !data.user.archived_at}
 				<form class="stack" method="POST" enctype="multipart/form-data" action="?/external">

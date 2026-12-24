@@ -40,7 +40,7 @@
 	}
 	
 	function exportLogs() {
-		const headers = ['Timestamp', 'Status', 'User', 'User Email', 'Resource', 'Resource ID', 'Resource Type', 'RFID', 'Reason'];
+		const headers = ['Timestamp', 'Status', 'User', 'User Email', 'Resource', 'Resource ID', 'Resource Type', 'Access method', 'RFID', 'Reason'];
 		const csvData = [
 			headers,
 			...data.logs.map(log => [
@@ -51,6 +51,7 @@
 				log.resource_name,
 				log.resource_id,
 				log.resource_type,
+				log.access_method,
 				log.rfid,
 				log.reason
 			])
@@ -175,7 +176,7 @@
 											{log.user_name || 'Unknown User'} → {log.resource_name}
 										</div>
 										<div class="text-gray-500 mt-1">
-											<div class="break-all">RFID: {log.rfid}</div>
+											<div class="break-all">{log.access_method === 'qr' ? 'Phone QR' : 'RFID · '+log.rfid}</div>
 											<div>Resource: {log.resource_id}</div>
 											<div>Reason: {log.reason}</div>
 										</div>
@@ -204,7 +205,7 @@
 									Resource
 								</th>
 								<th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-									RFID
+									Credential
 								</th>
 								<th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
 									Reason
@@ -237,7 +238,7 @@
 										</div>
 									</td>
 									<td class="px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-900">
-										{log.rfid}
+										{log.access_method === 'qr' ? 'Phone QR' : log.rfid}
 									</td>
 									<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
 										{log.reason}

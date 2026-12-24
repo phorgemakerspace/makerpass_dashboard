@@ -21,15 +21,15 @@
 					<div class="border-t pt-4 stack">
 						<div class="row">
 							<strong class="break-words">{w.title} · v{w.revision}</strong>
-							<span class="tag">{w.required ? 'Required for RFID' : 'Optional'}</span>
+							<span class="tag">{w.required ? 'Required for access' : 'Optional'}</span>
 						</div>
 						<details><summary class="muted">View text · {data.pending.find(p => p.waiver_id === w.id)?.n || 0} unsigned</summary>
 							<p class="whitespace-pre-wrap break-words mt-3">{w.body}</p>
 						</details>
 						<form method="POST" action="?/policy" class="flex flex-wrap gap-2"
-							on:submit={e => !confirm(e.submitter.value === 'required' ? 'Block new RFID access for everyone missing this waiver?' : 'Remove this requirement? Existing signature records will be retained.') && e.preventDefault()}>
+							on:submit={e => !confirm(e.submitter.value === 'required' ? 'Block new door and machine access for everyone missing this waiver?' : 'Remove this requirement? Existing signature records will be retained.') && e.preventDefault()}>
 							<input type="hidden" name="id" value={w.id}/>
-							<button class="secondary" name="policy" value={w.required ? 'optional' : 'required'}>{w.required ? 'Make optional' : 'Require for RFID'}</button>
+							<button class="secondary" name="policy" value={w.required ? 'optional' : 'required'}>{w.required ? 'Make optional' : 'Require for access'}</button>
 							<button class="secondary" type="button" on:click={() => editing = w}>Revise</button>
 							<button class="caution" name="policy" value="retire">Retire</button>
 						</form>
@@ -39,12 +39,12 @@
 			{#if editing}
 				{#key editing.id}
 					<form method="POST" action="?/publish" class="panel stack"
-						on:submit={e => !confirm('Publish to all members? Everyone must complete this version separately. Required waivers block new RFID access immediately.') && e.preventDefault()}>
+						on:submit={e => !confirm('Publish to all members? Everyone must complete this version separately. Required waivers block new door and machine access immediately.') && e.preventDefault()}>
 						<h2 class="subheading">{editing.id ? 'New revision' : 'Create waiver'}</h2>
 						<input type="hidden" name="previous" value={editing.id || ''}/>
 						<label class="field">Waiver title<input required name="title" maxlength="160" value={editing.title || ''}/></label>
 						<label class="field">Full waiver text<textarea required name="body" maxlength="60000" rows="12" value={editing.body || ''}></textarea></label>
-						<label class="field"><input type="checkbox" name="required" checked={!!editing.required}/> Require before RFID access</label>
+						<label class="field"><input type="checkbox" name="required" checked={!!editing.required}/> Require before resource access</label>
 						<p class="muted">Publishing a new version keeps previous records and requests new signatures. Publish as optional first to collect existing waivers.</p>
 						<div class="row"><button class="action">Publish waiver</button><button class="secondary" type="button" on:click={() => editing = null}>Cancel</button></div>
 					</form>

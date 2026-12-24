@@ -5,6 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
+		"demo:qr": "npm run build && node scripts/qr-demo.js",
 		"build": "vite build && cp server.js build/",
 		"preview": "node build/server.js",
 		"start": "node build/server.js",

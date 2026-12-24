@@ -23,7 +23,7 @@ export async function load({ params, url }) {
 		training: completions(member.id), machineTraining: memberTraining(member.id,true),
 		waivers: waiverHistory(member.id,true), today: today(),
 		hasPassword: hasPassword(member.id), welcome: preview(member,url.origin), delivery: welcomeStatus(member.id), mail: mailReady(),
-		user: { ...member, needs_waiver: needsWaiver(member.id), permissions: permissionDb.getUserPermissions(member.id) },
+		user: { ...member, qr_assigned: permissionDb.hasQrAccess(member.id), needs_waiver: needsWaiver(member.id), permissions: permissionDb.getUserPermissions(member.id) },
 		allResources: db.prepare('SELECT id, name, type FROM resources ORDER BY name').all(),
 		recentActivity: logDb.getAll({ userId: member.id, limit: 10 }),
 		registrations: attendeeTickets(null, member.id),

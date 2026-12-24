@@ -1,3 +1,4 @@
+import { qrAccess, pairController, displayOrigin } from '$lib/server/qr-access.js';
 import { error, fail } from '@sveltejs/kit';
 import { action } from '$lib/server/community.js';
 import { configureTraining, machineTraining, updateTraining } from '$lib/server/training.js';
@@ -40,8 +41,11 @@ export async function load({ params, url }) {
 	// Get timezone setting
 	const timezone = adminDb.getTimezone();
 	
+	if (resource.qr_access) resource.connection_status = qrAccess.online(resource.resource_id) ? 'online' : 'offline';
 	const link = resource.manual_usage ? url.origin + '/job/' + resource.resource_id : null;
 	return {
+		paired: !!getDb().prepare('SELECT 1 FROM qr_controllers WHERE resource_id=?').get(resource.id),
+		socket: displayOrigin() ? displayOrigin().replace(/^http/,'ws') + '/ws' : null,
 		link, qr: link ? await QRCode.toDataURL(link, { width: 600 }) : null,
 		jobs: recentJobs(resource.id),
 		training: machineTraining(resource),
@@ -55,6 +59,11 @@ export async function load({ params, url }) {
 }
 
 export const actions = {
+	pair: ({params}) => {
+		const secret = pairController(params.resource_id);
+		if (!secret) return fail(409,{error:'Wait for pending commands and end the session on the connected controller before pairing.'});
+		return { secret };
+	},
 	requirement: ({ params, request }) => action(async () =>
 		configureTraining(params.resource_id, await request.formData())),
 	training: ({ params, request }) => action(async () =>

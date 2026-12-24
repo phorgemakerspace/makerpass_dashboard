@@ -20,7 +20,7 @@ export async function GET({ request }) {
 		// Find resource by resource ID
 		const resource = resourceDb.getByResourceId(resourceId);
 		
-		if (!resource || resource.manual_usage) {
+		if (!resource || resource.manual_usage || resource.qr_access) {
 			return json({ error: 'Resource not found' }, { status: 404 });
 		}
 

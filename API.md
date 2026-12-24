@@ -1,5 +1,66 @@
 # MakerPass API Documentation
 
+## Rotating QR displays
+
+The ESP32 owns the display and local controls. MakerPass issues URLs, authenticates members and tracks sessions. This protocol is separate from the RFID messages below. Run a single MakerPass Node process with a trusted HTTPS `ORIGIN` and terminate TLS at the server or reverse proxy. Use `wss://<host>/ws` with certificate validation. The only HTTP exceptions for generated links are localhost and 127.0.0.1 for development.
+
+### Pair and display
+
+1. In **Resources**, choose **Rotating QR display**. Under **Details**, generate a controller key. Provision that ESP32 with its resource ID and its own key. Only a digest is stored. The shared RFID API key does not authenticate this protocol.
+2. Open the socket and send the following JSON message. Always use the exact case of the resource ID. A new authenticated connection replaces the previous connection and invalidates its scan. Respond to WebSocket protocol pings with pongs. The server pings at ten-second intervals and disconnects stale displays.
+3. Wait for `qr_ready` followed by `qr_code`, `qr_active` or `qr_disabled`. On `auth_error`, clear the display and check credentials. All times ending in `_at` below are Unix milliseconds except `started_at`, which is UTC ISO 8601. Synchronize the device clock before accepting commands.
+
+```json
+{"type":"qr_auth","resource_id":"ABC123","controller_key":"<64 hexadecimal characters>"}
+```
+
+Example server responses (one object per WebSocket frame, example timestamps only)
+
+```json
+{"type":"qr_ready","resource_id":"ABC123","name":"Workshop mill","kind":"machine"}
+{"type":"qr_code","url":"https://members.example.org/use/ABC123?code=<opaque>","expires_at":1900000030000}
+```
+
+Render the entire URL as a QR code, alongside the resource name. Replace the previous code immediately when a new frame arrives. Never put the controller key in the QR, browser or logs. Clear the display on expiry, command, disconnect or `qr_disabled`. Codes are valid for up to 30 seconds. A new code is sent automatically on rotation or after a command finishes if idle. An active machine displays session status instead of a code.
+
+### Confirm and trigger
+
+Opening a URL never triggers equipment. The member signs in at MakerPass and explicitly confirms a door unlock or session start. MakerPass verifies the current code, member eligibility, permissions, waivers and training. It consumes the code before sending one command to that socket. A session owner can request a stop from My account without a code.
+
+```json
+{"type":"qr_command","command_id":"4f171635-86ec-455f-bb70-f58861f90c0c","operation":"start","expires_at":1900000010000}
+```
+
+| Operation | Controller behavior |
+| --- | --- |
+| `unlock` | Request the configured door release pulse locally. No session is created. |
+| `start` | Arm a machine session subject to local controls. Never start motion from a network message. |
+| `stop` | Includes numeric `session_id`. Verify it matches the current local session and confirm the interlock is off. |
+
+Reject late, duplicate, unexpected or mismatched commands. Do not queue commands across connections. Respond within five seconds, echoing the exact command ID and a JSON boolean. Send `ok:false` if local authorization or actuation fails.
+
+```json
+{"type":"qr_result","command_id":"4f171635-86ec-455f-bb70-f58861f90c0c","ok":true}
+```
+
+A successful start returns the committed session ID. A successful stop or door pulse leads to a fresh display code when enabled.
+
+```json
+{"type":"qr_active","session_id":42,"started_at":"2026-12-20T12:00:00.000Z"}
+```
+
+If a controller fails during use, staff can replace its key while offline. The replacement receives the open session on authentication. On a physical stop, the paired controller can report the matching session ended. This is also how to reconcile a previously open session after reconnecting and verifying local shutdown.
+
+```json
+{"type":"session_end","session_id":42}
+```
+
+On timeout or disconnect MakerPass reports an unconfirmed command. An unconfirmed stop leaves the session open. On reconnect, `qr_active` describes a database record only. Never re-enable a machine automatically. Keep independent stop controls and implement local disconnect handling. Administrative disable blocks new access and still allows stopping an existing session. It is not an emergency stop. The firmware and physical interlocks need separate hardware validation.
+
+### Deployment boundaries
+
+The live socket, challenges and pending commands are process-local. A restart invalidates all codes. Reconnect devices after a restart. Sessions and usage survive in SQLite. Neither Vite alone nor a load-balanced set of independent Node processes provides this protocol. Filter `code` query strings from proxy logs and disable caching on member routes. A rotating code limits reuse but does not establish physical presence. A live image can be relayed before expiry. Use an additional on-site check where required.
+
 ## WebSocket API for RFID Devices
 
 The MakerPass system uses WebSocket connections for real-time communication with RFID devices. This allows for immediate access control responses and real-time monitoring.

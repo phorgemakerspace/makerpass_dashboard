@@ -7,6 +7,7 @@
 	import Button from '$lib/components/Button.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import Toggle from '$lib/components/Toggle.svelte';
+	import AccessMode from '$lib/components/AccessMode.svelte';
 	import FormField from '$lib/components/FormField.svelte';
 	
 	export let data;
@@ -22,7 +23,7 @@
 		name: '',
 		type: 'door',
 		category: '',
-		manual_usage: false, require_card_present: false,
+		mode: 'qr', require_card_present: false,
 		enabled: true
 	};
 
@@ -43,14 +44,14 @@
 			name: '',
 			type: 'door',
 			category: '',
-			manual_usage: false, require_card_present: false,
+			mode: 'qr', require_card_present: false,
 			enabled: true
 		};
 		showAddModal = true;
 	}
 
 	function openEditModal(resource) {
-		editingResource = { ...resource };
+		editingResource = { ...resource, mode:resource.qr_access ? 'qr' : resource.manual_usage ? 'manual' : 'rfid' };
 		showEditModal = true;
 	}
 
@@ -165,7 +166,7 @@
 								<div class="flex items-start justify-between mb-3">
 									<div class="flex-1">
 										<h3 class="font-medium text-gray-900">{resource.name}</h3>
-										<p class="text-sm text-gray-500">ID: {resource.resource_id}</p>
+										<p class="text-sm text-gray-500">ID: {resource.resource_id} · {resource.qr_access ? 'Rotating QR' : resource.manual_usage ? 'Job label' : 'RFID'}</p>
 									</div>
 									<div class="flex items-center space-x-2">
 										<span class="{getConnectionStatusColor(resource.connection_status)} text-lg" title="Connection Status">
@@ -269,7 +270,7 @@
 											<div class="flex items-start justify-between mb-3">
 												<div class="flex-1">
 													<h4 class="font-medium text-gray-900">{resource.name}</h4>
-													<p class="text-sm text-gray-500">ID: {resource.resource_id}</p>
+													<p class="text-sm text-gray-500">ID: {resource.resource_id} · {resource.qr_access ? 'Rotating QR' : resource.manual_usage ? 'Job label' : 'RFID'}</p>
 												</div>
 												<div class="flex items-center space-x-2">
 													{#if !resource.manual_usage}<span class="{getConnectionStatusColor(resource.connection_status)} text-lg" title="Connection Status">
@@ -373,14 +374,8 @@
 					options={machineCategories.map(cat => ({ value: cat, label: cat }))}
 					required
 				/>
-				
-				<FormField name="manual_usage" type="checkbox" bind:value={newResource.manual_usage}
-					label="Log job time with a QR label" help="Signed-in members report run time. RFID tracking is off for this machine." />
-				{#if !newResource.manual_usage}
-					<FormField label="Require card present during use" name="require_card_present"
-						type="checkbox" bind:value={newResource.require_card_present}/>
-				{/if}
 			{/if}
+			<AccessMode resource={newResource}/>
 		</div>
 	</form>
 	
@@ -431,13 +426,8 @@
 					options={machineCategories.map(cat => ({ value: cat, label: cat }))}
 					required
 				/>
-				<FormField name="manual_usage" type="checkbox" bind:value={editingResource.manual_usage}
-					label="Log job time with a QR label" help="Signed-in members report run time. RFID tracking is off for this machine." />
-				{#if !editingResource.manual_usage}
-					<FormField label="Require card present during use" name="require_card_present"
-						type="checkbox" bind:value={editingResource.require_card_present}/>
-				{/if}
-				{/if}
+			{/if}
+			<AccessMode resource={editingResource}/>
 			</div>
 		</form>
 	{/if}
