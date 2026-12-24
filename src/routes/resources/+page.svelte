@@ -1,4 +1,5 @@
 <script>
+	import { formatDateTimeShort } from '$lib/utils/datetime.js';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
@@ -21,7 +22,7 @@
 		name: '',
 		type: 'door',
 		category: '',
-		require_card_present: false,
+		manual_usage: false, require_card_present: false,
 		enabled: true
 	};
 
@@ -42,7 +43,7 @@
 			name: '',
 			type: 'door',
 			category: '',
-			require_card_present: false,
+			manual_usage: false, require_card_present: false,
 			enabled: true
 		};
 		showAddModal = true;
@@ -184,7 +185,7 @@
 											<span class="text-gray-900">{resource.lastUser}</span>
 										</div>
 										<div class="text-xs text-gray-500 mt-1">
-											{new Date(resource.lastAccess).toLocaleString()}
+											{formatDateTimeShort(resource.lastAccess, data.timezone)}
 										</div>
 									</div>
 								{:else}
@@ -271,9 +272,9 @@
 													<p class="text-sm text-gray-500">ID: {resource.resource_id}</p>
 												</div>
 												<div class="flex items-center space-x-2">
-													<span class="{getConnectionStatusColor(resource.connection_status)} text-lg" title="Connection Status">
+													{#if !resource.manual_usage}<span class="{getConnectionStatusColor(resource.connection_status)} text-lg" title="Connection Status">
 														{getConnectionStatusIcon(resource.connection_status)}
-													</span>
+													</span>{/if}
 													<Toggle
 														enabled={resource.enabled}
 														onClick={() => toggleResourceStatus(resource.id, resource.enabled)}
@@ -281,7 +282,9 @@
 												</div>
 											</div>
 											
-											{#if resource.isActive}
+											{#if resource.manual_usage}
+												<p class="text-sm mb-3">QR job tracking · Open Details for the label</p>
+											{:else if resource.isActive}
 												<div class="text-sm mb-3">
 													<div class="flex justify-between items-center">
 														<span class="text-gray-600">Active User:</span>
@@ -317,6 +320,7 @@
 												</a>
 											</div>
 											
+											{#if resource.requiredCourses}<p class="mt-2 text-xs font-semibold text-amber-800">Training required · {resource.requiredCourses} {resource.requiredCourses === 1 ? 'course' : 'courses'}</p>{/if}
 											{#if resource.require_card_present}
 												<div class="mt-2 text-xs text-gray-500 italic">
 													This machine requires the RFID card to remain present
@@ -370,12 +374,12 @@
 					required
 				/>
 				
-				<FormField
-					label="Require card present during use"
-					name="require_card_present"
-					type="checkbox"
-					bind:value={newResource.require_card_present}
-				/>
+				<FormField name="manual_usage" type="checkbox" bind:value={newResource.manual_usage}
+					label="Log job time with a QR label" help="Signed-in members report run time. RFID tracking is off for this machine." />
+				{#if !newResource.manual_usage}
+					<FormField label="Require card present during use" name="require_card_present"
+						type="checkbox" bind:value={newResource.require_card_present}/>
+				{/if}
 			{/if}
 		</div>
 	</form>
@@ -426,12 +430,13 @@
 					placeholder="Select category..."
 					options={machineCategories.map(cat => ({ value: cat, label: cat }))}
 					required
-				/>					<FormField
-						label="Require card present during use"
-						name="require_card_present"
-						type="checkbox"
-						bind:value={editingResource.require_card_present}
-					/>
+				/>
+				<FormField name="manual_usage" type="checkbox" bind:value={editingResource.manual_usage}
+					label="Log job time with a QR label" help="Signed-in members report run time. RFID tracking is off for this machine." />
+				{#if !editingResource.manual_usage}
+					<FormField label="Require card present during use" name="require_card_present"
+						type="checkbox" bind:value={editingResource.require_card_present}/>
+				{/if}
 				{/if}
 			</div>
 		</form>

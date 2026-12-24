@@ -1,7 +1,11 @@
 import { error, fail } from '@sveltejs/kit';
-import { resourceDb, maintenanceDb, adminDb } from '$lib/database.js';
+import { action } from '$lib/server/community.js';
+import { configureTraining, machineTraining, updateTraining } from '$lib/server/training.js';
+import QRCode from 'qrcode';
+import { recentJobs } from '$lib/server/jobs.js';
+import { getDb, resourceDb, maintenanceDb, adminDb, logDb } from '$lib/database.js';
 
-export async function load({ params }) {
+export async function load({ params, url }) {
 	const resource = resourceDb.getByResourceId(params.resource_id);
 	
 	if (!resource) {
@@ -19,6 +23,8 @@ export async function load({ params }) {
 		const status = maintenanceStatus.find(s => s.interval_id === interval.id);
 		return {
 			...interval,
+			isWarning: status?.isWarning || false,
+			remainingMinutes: status?.remainingMinutes,
 			progress: status?.progress || 0,
 			isOverdue: status?.isOverdue || false,
 			nextDue: status?.nextDue || null
@@ -29,21 +35,37 @@ export async function load({ params }) {
 	const maintenanceEvents = resourceDb.getMaintenanceEvents(resource.id, 10);
 	
 	// Get recent access logs
-	const accessLogs = resourceDb.getAccessLogs(resource.id, 20);
+	const accessLogs = logDb.getAll({ resourceId: resource.id, limit: 20 });
 	
 	// Get timezone setting
 	const timezone = adminDb.getTimezone();
 	
+	const link = resource.manual_usage ? url.origin + '/job/' + resource.resource_id : null;
 	return {
+		link, qr: link ? await QRCode.toDataURL(link, { width: 600 }) : null,
+		jobs: recentJobs(resource.id),
+		training: machineTraining(resource),
 		resource,
 		maintenanceIntervals: intervalsWithStatus,
 		maintenanceEvents,
 		accessLogs,
+		stats: resource.type === 'door' ? logDb.stats(resource.id) : null,
 		timezone
 	};
 }
 
 export const actions = {
+	requirement: ({ params, request }) => action(async () =>
+		configureTraining(params.resource_id, await request.formData())),
+	training: ({ params, request }) => action(async () =>
+		updateTraining({ machineKey: params.resource_id }, await request.formData())),
+	voidJob: async ({ request, params }) => {
+		const data = await request.formData();
+		const result = getDb().prepare(`UPDATE machine_jobs SET voided_at=CURRENT_TIMESTAMP WHERE id=? AND
+			resource_id=(SELECT id FROM resources WHERE resource_id=?) AND voided_at IS NULL`)
+			.run(Number(data.get('id')), params.resource_id);
+		return result.changes ? { success: true, message: 'Job removed from usage totals.' } : fail(409, { error: 'Job unavailable.' });
+	},
 	createMaintenanceInterval: async ({ request, params }) => {
 		const data = await request.formData();
 		const resource = resourceDb.getByResourceId(params.resource_id);

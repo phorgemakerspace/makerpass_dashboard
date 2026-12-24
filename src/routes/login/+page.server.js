@@ -1,15 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { adminDb } from '$lib/database.js';
-
-export function load({ cookies }) {
-	const sessionId = cookies.get('session');
-	if (sessionId === 'admin-logged-in') {
-		throw redirect(302, '/');
-	}
-}
+import { adminDb, sessionDb, sessionLifetime } from '$lib/database.js';
 
 export const actions = {
-	default: async ({ request, cookies }) => {
+	default: async ({ request, cookies, url }) => {
 		const data = await request.formData();
 		const username = data.get('username');
 		const password = data.get('password');
@@ -18,21 +11,21 @@ export const actions = {
 			return fail(400, { error: 'Username and password are required' });
 		}
 
-		const admin = adminDb.verifyLogin(username, password);
+		const admin = await adminDb.verifyLogin(username, password);
 		
 		if (!admin) {
 			return fail(401, { error: 'Invalid username or password' });
 		}
 
 		// Set session cookie
-		cookies.set('session', 'admin-logged-in', {
+		cookies.set('session', sessionDb.create(admin.id), {
 			path: '/',
 			httpOnly: true,
-			secure: false,
+			secure: url.protocol === 'https:',
 			sameSite: 'strict',
-			maxAge: 60 * 60 * 24 * 7 // 1 week
+			maxAge: sessionLifetime
 		});
 
-		throw redirect(302, '/');
+		throw redirect(303, '/');
 	}
 };

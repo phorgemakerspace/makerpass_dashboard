@@ -1,15 +1,6 @@
 import { adminDb } from '$lib/database.js';
 import { redirect } from '@sveltejs/kit';
 
-export async function load() {
-	// If admin already exists, redirect to login
-	if (!adminDb.needsSetup()) {
-		throw redirect(303, '/login');
-	}
-	
-	return {};
-}
-
 export const actions = {
 	default: async ({ request }) => {
 		const data = await request.formData();
@@ -43,16 +34,13 @@ export const actions = {
 		}
 
 		try {
-			// Create the initial admin user
-			const result = adminDb.createInitialAdmin(username, password);
-			
-			// Redirect to login page with success message
-			throw redirect(303, '/login?setup=success');
+			await adminDb.createInitialAdmin(username, password);
 		} catch (error) {
 			console.error('Setup error:', error);
 			return {
 				error: 'Failed to create administrator account. Please try again.'
 			};
 		}
+		redirect(303, '/login?setup=success');
 	}
 };

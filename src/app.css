@@ -1,3 +1,61 @@
 @import "tailwindcss/base";
 @import "tailwindcss/components";
 @import "tailwindcss/utilities";
+
+@layer components {
+	.workspace { @apply mx-auto px-4 py-4 sm:px-0 text-gray-900 space-y-6; }
+	.panel { @apply rounded-xl border border-gray-200 bg-white p-5 sm:p-6 shadow-sm min-w-0; }
+	.heading { @apply text-3xl font-bold tracking-tight break-words; }
+	.subheading { @apply text-lg font-semibold tracking-tight; }
+	.muted { @apply text-sm text-gray-600; }
+	.eyebrow { @apply text-xs uppercase font-semibold tracking-wider text-gray-500; }
+	.row { @apply flex flex-wrap justify-between gap-3 items-center; }
+	.stack { @apply flex flex-col gap-4 min-w-0; }
+	.field { @apply block text-sm font-medium text-gray-700; }
+	.field input:not([type=checkbox]), .field select, .field textarea, .input {
+		@apply mt-1 block w-full min-w-0 rounded-lg border-gray-300 shadow-sm text-sm focus:border-gray-600 focus:ring-gray-600;
+	}
+	.action, .secondary, .caution {
+		@apply inline-flex items-center justify-center px-3.5 py-2 rounded-lg text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+	}
+	.action { @apply text-white hover:brightness-90; background-color: var(--primary-color); }
+	.secondary { @apply bg-white border border-gray-300 text-gray-800 hover:bg-gray-50; }
+	.caution { @apply text-red-800 bg-red-50 hover:bg-red-100; }
+	.tag { @apply text-xs font-semibold rounded-full bg-gray-100 px-2.5 py-1 text-gray-700 inline-flex capitalize; }
+	.tag.good { @apply bg-emerald-50 text-emerald-800; }
+	.notice { @apply text-sm px-4 py-3 bg-emerald-50 text-emerald-900 rounded-lg; }
+	.problem { @apply text-sm px-4 py-3 bg-red-50 text-red-900 rounded-lg; }
+	.textlink { @apply underline underline-offset-2 font-medium text-sm hover:text-blue-700; }
+	.workspace summary { @apply cursor-pointer font-semibold; }
+}
+
+@media print {
+	/* Keep only the selected label or signature and its ancestor chain. */
+	body:has(#job-label, .printing-waiver) *:not(:has(#job-label, .printing-waiver)):not(#job-label, #job-label *, .printing-waiver, .printing-waiver *) {
+		display: none !important;
+	}
+	body *:has(#job-label, .printing-waiver) {
+		display: block !important;
+		margin: 0 !important;
+		padding: 0 !important;
+		border: 0 !important;
+		box-shadow: none !important;
+	}
+	#job-label { width: 7cm; }
+}
+
+/* Shared dashboard and member theme. Sign-in and initial setup use the defaults. */
+:root {
+	--primary-color: #d25a2c;
+	--navigation-color: #2d2d2d;
+	--link-color: #fff;
+	--logo-color: #d25a2c;
+	--logo-font-color: #fff;
+}
+.nav-bg { background-color: var(--navigation-color); }
+.text-link { color: var(--link-color); }
+.btn-primary, .bg-primary { background-color: var(--primary-color); }
+.btn-primary, .border-primary, .focus-ring-primary:focus { border-color: var(--primary-color); }
+.focus-ring-primary:focus { --tw-ring-color: var(--primary-color); }
+.text-primary { color: var(--primary-color); }
+.btn-primary:hover, .bg-primary:hover, .text-primary:hover { filter: brightness(0.9); }

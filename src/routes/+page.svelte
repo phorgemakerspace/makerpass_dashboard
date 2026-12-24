@@ -33,7 +33,7 @@
 						</div>
 						<div class="ml-5 w-0 flex-1">
 							<dl>
-								<dt class="text-sm font-medium text-gray-500 truncate">Total Users</dt>
+								<dt class="text-sm font-medium text-gray-500 truncate"><a href="/users" class="hover:underline">Current Members</a></dt>
 								<dd class="text-lg font-medium text-gray-900">{data.stats.totalUsers}</dd>
 							</dl>
 						</div>
@@ -74,7 +74,7 @@
 							<dl>
 								<dt class="text-sm font-medium text-gray-500 truncate">Today's Access</dt>
 								<dd class="text-lg font-medium text-gray-900">{data.stats.successfulToday + data.stats.failedToday}</dd>
-								<dd class="text-sm text-gray-500">{data.stats.successfulToday} successful, {data.stats.failedToday} failed</dd>
+								<dd class="text-sm text-gray-500">{data.stats.successfulToday} granted, {data.stats.failedToday} denied</dd>
 							</dl>
 						</div>
 					</div>
@@ -105,7 +105,7 @@
 											{session.resource_type}
 										</span>
 										<div class="text-xs text-gray-500 mt-1">
-											{new Date(session.session_start).toLocaleTimeString()}
+											{formatTimestamp(session.session_start)}
 										</div>
 									</div>
 								</div>
@@ -171,7 +171,7 @@
 							<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between space-y-2 sm:space-y-0">
 								<div class="flex items-start sm:items-center">
 									<div class="flex-shrink-0">
-										<StatusBadge success={log.success} />
+										<StatusBadge success={log.success} text={log.outcome} />
 									</div>
 									<div class="ml-3 sm:ml-4 min-w-0 flex-1">
 										<div class="text-sm font-medium text-gray-900 truncate">

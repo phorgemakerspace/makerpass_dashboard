@@ -23,3 +23,7 @@ pnpm-debug.log*
 lerna-debug.log*
 *.db
 data/
+*.db-shm
+*.db-wal
+.env.*
+agent/

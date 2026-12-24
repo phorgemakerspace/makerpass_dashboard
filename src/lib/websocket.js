@@ -1,5 +1,6 @@
 import { WebSocketServer } from 'ws';
-import { adminDb, resourceDb, userDb, logDb, permissionDb } from './database.js';
+import { scanCard } from './access.js';
+import { adminDb, resourceDb, logDb } from './database.js';
 
 class RFIDWebSocketServer {
 	constructor() {
@@ -24,13 +25,9 @@ class RFIDWebSocketServer {
 			
 			ws.on('message', (data) => {
 				try {
-					console.log('WebSocket received raw data:', data.toString());
 					const message = JSON.parse(data);
-					console.log('WebSocket parsed message:', JSON.stringify(message));
 					this.handleMessage(ws, message);
 				} catch (error) {
-					console.error('WebSocket message error:', error);
-					console.error('Raw data that caused error:', data.toString());
 					ws.send(JSON.stringify({ 
 						type: 'error', 
 						message: 'Invalid JSON message' 
@@ -69,7 +66,6 @@ class RFIDWebSocketServer {
 
 	handleMessage(ws, message) {
 		try {
-			console.log('handleMessage called with type:', message.type);
 			switch (message.type) {
 				case 'auth_device':
 				case 'device_auth': // Support both formats for compatibility
@@ -125,7 +121,7 @@ class RFIDWebSocketServer {
 
 		// Verify resource exists
 		const resource = resourceDb.getByResourceId(resourceId);
-		if (!resource) {
+		if (!resource || resource.manual_usage) {
 			ws.send(JSON.stringify({ 
 				type: 'auth_error', 
 				message: 'Invalid resource ID' 
@@ -133,7 +129,12 @@ class RFIDWebSocketServer {
 			return;
 		}
 
-		// Store device connection
+		// A reconnect replaces the previous socket. Its delayed close event
+		// must not mark the new connection offline.
+		if (ws.isDevice && ws.resourceId !== resourceId) this.handleDisconnect(ws);
+		const previous = this.devices.get(resourceId);
+		if (previous && previous.ws !== ws) previous.ws.close(1000, 'Device reconnected');
+
 		this.devices.set(resourceId, {
 			ws,
 			resourceId: resource.id,
@@ -213,7 +214,7 @@ class RFIDWebSocketServer {
 	}
 
 	handleHeartbeat(ws, message) {
-		if (ws.isDevice && ws.resourceId) {
+		if (this.isCurrentDevice(ws)) {
 			const device = this.devices.get(ws.resourceId);
 			if (device) {
 				device.lastHeartbeat = Date.now();
@@ -229,195 +230,52 @@ class RFIDWebSocketServer {
 		ws.send(JSON.stringify({ type: responseType }));
 	}
 
-	handleRFIDScan(ws, message) {
-		try {
-			console.log('handleRFIDScan called with message:', JSON.stringify(message));
-			
-			if (!ws.isDevice || !ws.resourceId) {
-				ws.send(JSON.stringify({ 
-					type: 'error', 
-					message: 'Not authenticated as device' 
-				}));
-				return;
-			}
-
-			const { rfid, rfid_code } = message;
-			const rfidCode = rfid || rfid_code; // Support both parameter names
-			console.log('Processing RFID code:', rfidCode);
-			
-			const resource = resourceDb.getByResourceId(ws.resourceId);
-			console.log('Found resource:', resource ? resource.name : 'null');
-			
-			if (!resource) {
-				ws.send(JSON.stringify({ 
-					type: 'access_denied', 
-					reason: 'Resource not found' 
-				}));
-				return;
-			}
-
-			// Check if resource is enabled
-			if (!resource.enabled) {
-				const log = logDb.create({
-					user_id: null,
-					resource_id: resource.id,
-					rfid: rfidCode,
-					success: false,
-					reason: 'Resource disabled'
-				});
-
-				ws.send(JSON.stringify({ 
-					type: 'access_denied', 
-					reason: 'Resource is currently disabled' 
-				}));
-				return;
-			}
-
-			// Find user by RFID
-			const user = userDb.getByRfid(rfidCode);
-			console.log('Found user:', user ? user.name : 'null');
-			if (!user) {
-				const log = logDb.create({
-					user_id: null,
-					resource_id: resource.id,
-					rfid: rfidCode,
-					success: false,
-					reason: 'Unknown RFID'
-				});
-
-				ws.send(JSON.stringify({ 
-					type: 'access_denied', 
-					reason: 'Unknown RFID card' 
-				}));
-				return;
-			}
-
-			// Check if user is enabled
-			if (!user.enabled) {
-				const log = logDb.create({
-					user_id: user.id,
-					resource_id: resource.id,
-					rfid: rfidCode,
-					success: false,
-					reason: 'User disabled'
-				});
-
-				ws.send(JSON.stringify({ 
-					type: 'access_denied', 
-					reason: 'User account is currently disabled' 
-				}));
-				return;
-			}
-
-			// Check permissions
-			const hasAccess = permissionDb.hasAccess(user.id, resource.id);
-			console.log('User has access:', hasAccess);
-			if (!hasAccess) {
-				const log = logDb.create({
-					user_id: user.id,
-					resource_id: resource.id,
-					rfid: rfidCode,
-					success: false,
-					reason: 'No permission'
-				});
-
-				ws.send(JSON.stringify({ 
-					type: 'access_denied', 
-					reason: 'Access not granted for this resource' 
-				}));
-				return;
-			}
-
-			// Check for active session
-			const activeSession = logDb.getActiveSession(resource.id);
-			console.log('Active session:', activeSession ? activeSession.id : 'none');
-			
-			if (resource.type === 'machine') {
-				if (activeSession) {
-					// Same user ending their own session = Session completed
-					logDb.endSession(activeSession.id, null, user.id);
-					
-					ws.send(JSON.stringify({ 
-						type: 'session_ended',
-						user: user.name,
-						session_id: activeSession.id
-					}));
-
-					this.broadcastToAdmins({
-						type: 'session_ended',
-						resource_id: ws.resourceId,
-						user: user.name,
-						session_id: activeSession.id
-					});
-				} else {
-					// Start new session
-					const logResult = logDb.startSession(user.id, resource.id, rfidCode);
-					
-					ws.send(JSON.stringify({ 
-						type: 'session_started',
-						user: user.name,
-						session_id: logResult.lastInsertRowid
-					}));
-
-					this.broadcastToAdmins({
-						type: 'session_started',
-						resource_id: ws.resourceId,
-						user: user.name,
-						session_id: logResult.lastInsertRowid
-					});
-				}
-			} else {
-				// Simple access grant for doors
-				const log = logDb.create({
-					user_id: user.id,
-					resource_id: resource.id,
-					rfid: rfidCode,
-					success: true,
-					reason: 'Access granted'
-				});
-
-				ws.send(JSON.stringify({ 
-					type: 'access_granted',
-					user: user.name
-				}));
-
-				this.broadcastToAdmins({
-					type: 'access_event',
-					resource_id: ws.resourceId,
-					user: user.name,
-					success: true
-				});
-			}
-		} catch (error) {
-			console.error('Error in handleRFIDScan:', error);
-			ws.send(JSON.stringify({ 
-				type: 'error', 
-				message: 'Internal server error processing RFID scan' 
-			}));
-		}
+	isCurrentDevice(ws) {
+		return ws.isDevice && this.devices.get(ws.resourceId)?.ws === ws;
 	}
 
-	handleSessionEnd(ws, message) {
-		if (!ws.isDevice || !ws.resourceId) {
+	handleRFIDScan(ws, message) {
+		if (!this.isCurrentDevice(ws)) {
+			ws.send(JSON.stringify({ type: 'error', message: 'Not authenticated as device' }));
 			return;
 		}
 
-		const { session_id } = message;
-		if (session_id) {
-			// This is typically an admin or system ending the session
-			// so we don't pass an ending user ID, which will result in "Session ended"
-			logDb.endSession(session_id);
-			
-			this.broadcastToAdmins({
-				type: 'session_ended',
-				resource_id: ws.resourceId,
-				session_id
-			});
+		const resource_id = ws.resourceId;
+		const result = scanCard(resource_id, message.rfid || message.rfid_code, { manageSession: true });
+		if (result.type === 'session_started' || result.type === 'session_ended') {
+			ws.send(JSON.stringify(result));
+			this.broadcastToAdmins({ ...result, resource_id });
+			return;
 		}
+
+		const success = result.type === 'access_granted';
+		ws.send(JSON.stringify(success
+			? { type: result.type, user: result.user, user_name: result.user }
+			: { type: result.type, reason: result.message }));
+		this.broadcastToAdmins({
+			type: 'access_event', resource_id, user: result.user, success, reason: result.message
+		});
+	}
+
+	handleSessionEnd(ws, message) {
+		if (!this.isCurrentDevice(ws)) {
+			ws.send(JSON.stringify({ type: 'error', message: 'Not authenticated as device' }));
+			return;
+		}
+
+		const session_id = Number(message.session_id);
+		const device = this.devices.get(ws.resourceId);
+		if (!Number.isSafeInteger(session_id) || session_id <= 0 || !logDb.endSession(session_id, device.resourceId)) {
+			ws.send(JSON.stringify({ type: 'error', message: 'No matching active session' }));
+			return;
+		}
+		const event = { type: 'session_ended', resource_id: ws.resourceId, session_id };
+		ws.send(JSON.stringify(event));
+		this.broadcastToAdmins(event);
 	}
 
 	handleStatusUpdate(ws, message) {
-		if (!ws.isDevice || !ws.resourceId) {
+		if (!this.isCurrentDevice(ws)) {
 			return;
 		}
 
@@ -429,7 +287,7 @@ class RFIDWebSocketServer {
 	}
 
 	handleDisconnect(ws) {
-		if (ws.isDevice && ws.resourceId) {
+		if (this.isCurrentDevice(ws)) {
 			// Update resource status
 			resourceDb.updateConnectionStatus(ws.resourceId, 'offline');
 			

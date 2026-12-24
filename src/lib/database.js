@@ -1,8 +1,12 @@
+import { initializeOperations } from './operations-schema.js';
+import { initializeCommunity } from './community-schema.js';
+import { readLogs, countAttempts, calendarRange } from './access-log.js';
+import { DateTime } from 'luxon';
 import Database from 'better-sqlite3';
-import crypto from 'crypto';
+import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 
 const DB_PATH = (typeof process !== 'undefined' && process.env?.DB_PATH) || './makerpass.db';
-const isDev = typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production';
 
 let db;
 
@@ -112,10 +116,15 @@ function initializeDatabase() {
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 
+		CREATE TABLE IF NOT EXISTS admin_sessions (
+			token_hash TEXT PRIMARY KEY,
+			admin_id INTEGER NOT NULL REFERENCES admin(id) ON DELETE CASCADE,
+			expires_at INTEGER NOT NULL
+		);
+
 		CREATE INDEX IF NOT EXISTS idx_access_logs_timestamp ON access_logs (timestamp);
 		CREATE INDEX IF NOT EXISTS idx_access_logs_resource ON access_logs (resource_id);
 		CREATE INDEX IF NOT EXISTS idx_access_logs_user ON access_logs (user_id);
-		CREATE INDEX IF NOT EXISTS idx_access_logs_session ON access_logs (session_start, session_end);
 		CREATE INDEX IF NOT EXISTS idx_users_rfid ON users (rfid);
 		CREATE INDEX IF NOT EXISTS idx_resources_resource_id ON resources (resource_id);
 		CREATE INDEX IF NOT EXISTS idx_resources_type ON resources (type);
@@ -184,24 +193,15 @@ function initializeDatabase() {
 		// Column might not exist or already renamed
 	}
 	
-	// Add new columns to access_logs for session tracking and usage
-	try {
-		db.prepare("ALTER TABLE access_logs ADD COLUMN session_start DATETIME").run();
-	} catch (error) {
-		// Column already exists, ignore the error
+	// Pre-session installations must gain these fields before building the index.
+	const logColumns = new Set(db.pragma('table_info(access_logs)').map(column => column.name));
+	for (const [name, type] of Object.entries({
+		session_start: 'DATETIME', session_end: 'DATETIME', usage_minutes: 'INTEGER DEFAULT 0',
+		session_id: 'TEXT', user_name: 'TEXT', access_granted: 'BOOLEAN NOT NULL DEFAULT FALSE'
+	})) {
+		if (!logColumns.has(name)) db.exec(`ALTER TABLE access_logs ADD COLUMN ${name} ${type}`);
 	}
-	
-	try {
-		db.prepare("ALTER TABLE access_logs ADD COLUMN session_end DATETIME").run();
-	} catch (error) {
-		// Column already exists, ignore the error
-	}
-	
-	try {
-		db.prepare("ALTER TABLE access_logs ADD COLUMN usage_minutes INTEGER DEFAULT 0").run();
-	} catch (error) {
-		// Column already exists, ignore the error
-	}
+	db.exec('CREATE INDEX IF NOT EXISTS idx_access_logs_session ON access_logs (session_start, session_end)');
 
 	// Add color columns to existing admin table if they don't exist
 	try {
@@ -273,6 +273,28 @@ function initializeDatabase() {
 		// Column already exists, ignore the error
 	}
 
+	// Older installations store only the plan name and expiration date.
+	const columns = new Set(db.pragma('table_info(users)').map(column => column.name));
+	for (const [name, type] of Object.entries({
+		subscription_id: 'TEXT', subscription_status: 'TEXT', cancel_at_period_end: 'INTEGER DEFAULT 0',
+		archived_at: 'DATETIME'
+	})) {
+		if (!columns.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} ${type}`);
+	}
+	db.exec(`
+		CREATE INDEX IF NOT EXISTS idx_users_customer ON users(customer_id);
+		CREATE INDEX IF NOT EXISTS idx_users_card ON users(rfid COLLATE NOCASE);
+		CREATE TABLE IF NOT EXISTS member_activity (
+			id INTEGER PRIMARY KEY,
+			user_id INTEGER NOT NULL REFERENCES users(id),
+			action TEXT NOT NULL,
+			details TEXT NOT NULL,
+			request_id TEXT UNIQUE,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS idx_member_activity ON member_activity(user_id, id);
+	`);
+
 	// Initialize default Stripe settings if they don't exist
 	try {
 		const stripeEnabledExists = db.prepare('SELECT COUNT(*) as count FROM settings WHERE key = ?').get('stripe_enabled');
@@ -286,7 +308,13 @@ function initializeDatabase() {
 		// Settings table may not exist yet, ignore
 	}
 
-	// Check if admin user exists - don't create default credentials
+	initializeCommunity(db);
+	initializeOperations(db);
+}
+
+export function unassignedCard() {
+	// Preserve the existing NOT NULL / UNIQUE constraint without issuing a usable card.
+	return 'TEMP' + crypto.randomUUID();
 }
 
 export function generateResourceId() {
@@ -302,14 +330,51 @@ export function generateApiKey() {
 	return crypto.randomBytes(32).toString('hex');
 }
 
-export function hashPassword(password) {
-	return crypto.pbkdf2Sync(password, 'makerpass-salt', 10000, 64, 'sha512').toString('hex');
+const scrypt = promisify(crypto.scrypt);
+const pbkdf2 = promisify(crypto.pbkdf2);
+
+export async function hashPassword(password) {
+	const salt = crypto.randomBytes(16).toString('hex');
+	const key = await scrypt(password, salt, 64);
+	return `scrypt$${salt}$${key.toString('hex')}`;
 }
 
-export function verifyPassword(password, hash) {
-	const newHash = hashPassword(password);
-	return newHash === hash;
+export async function verifyPassword(password, hash) {
+	const legacy = !hash.startsWith('scrypt$');
+	const [, salt, key] = hash.split('$');
+	const actual = legacy
+		? await pbkdf2(password, 'makerpass-salt', 10000, 64, 'sha512')
+		: await scrypt(password, salt, 64);
+	const expected = Buffer.from(legacy ? hash : key, 'hex');
+	return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
+
+export const sessionLifetime = 7 * 24 * 60 * 60;
+
+function tokenHash(token) {
+	return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+export const sessionDb = {
+	create(adminId) {
+		const db = getDb();
+		const token = crypto.randomBytes(32).toString('hex');
+		db.prepare('DELETE FROM admin_sessions WHERE expires_at <= unixepoch()').run();
+		db.prepare('INSERT INTO admin_sessions VALUES (?, ?, unixepoch() + ?)')
+			.run(tokenHash(token), adminId, sessionLifetime);
+		return token;
+	},
+
+	isValid(token) {
+		return !!token && !!getDb().prepare(
+			'SELECT 1 FROM admin_sessions WHERE token_hash = ? AND expires_at > unixepoch()'
+		).get(tokenHash(token));
+	},
+
+	revoke(token) {
+		if (token) getDb().prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(tokenHash(token));
+	}
+};
 
 // Database operations for users
 export const userDb = {
@@ -325,7 +390,8 @@ export const userDb = {
 
 	getByRfid(rfid) {
 		const db = getDb();
-		return db.prepare('SELECT * FROM users WHERE rfid = ?').get(rfid);
+		const matches = db.prepare('SELECT * FROM users WHERE rfid = ? COLLATE NOCASE LIMIT 2').all(rfid);
+		return matches.length === 1 ? matches[0] : null;
 	},
 
 	create(user) {
@@ -373,8 +439,8 @@ export const resourceDb = {
 		const db = getDb();
 		const resourceId = generateResourceId();
 		const stmt = db.prepare(`
-			INSERT INTO resources (resource_id, name, type, enabled, connection_status, require_card_present, category) 
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO resources (resource_id, name, type, enabled, connection_status, require_card_present, category, manual_usage)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		`);
 		return { 
 			...stmt.run(
@@ -383,8 +449,9 @@ export const resourceDb = {
 				resource.type,
 				resource.enabled !== false ? 1 : 0,
 				resource.connection_status || 'offline',
-				resource.require_card_present ? 1 : 0,
-				resource.category || null
+				resource.require_card_present && !resource.manual_usage ? 1 : 0,
+				resource.category || null,
+				resource.type === 'machine' && resource.manual_usage ? 1 : 0
 			), 
 			resourceId 
 		};
@@ -397,18 +464,17 @@ export const resourceDb = {
 				name = ?, 
 				type = ?, 
 				enabled = ?, 
-				connection_status = ?, 
 				require_card_present = ?, 
-				category = ?
+				category = ?, manual_usage = ?
 			WHERE id = ?
 		`);
 		return stmt.run(
 			resource.name, 
 			resource.type,
 			resource.enabled ? 1 : 0,
-			resource.connection_status || 'offline',
-			resource.require_card_present ? 1 : 0,
+			resource.require_card_present && !resource.manual_usage ? 1 : 0,
 			resource.category || null,
+			resource.type === 'machine' && resource.manual_usage ? 1 : 0,
 			id
 		);
 	},
@@ -472,26 +538,12 @@ export const resourceDb = {
 		`).all(resourceId, limit);
 	},
 
-	getAccessLogs(resourceId, limit = 20) {
-		const db = getDb();
-		return db.prepare(`
-			SELECT 
-				al.*,
-				COALESCE(u.name, al.user_name) as user_name
-			FROM access_logs al
-			LEFT JOIN users u ON al.user_id = u.id
-			WHERE al.resource_id = ?
-			ORDER BY al.access_time DESC, al.timestamp DESC
-			LIMIT ?
-		`).all(resourceId, limit);
-	},
-
 	searchUsers(search = '') {
 		const db = getDb();
 		if (!search.trim()) {
 			return db.prepare(`
 				SELECT id, name, email 
-				FROM users 
+				FROM users WHERE archived_at IS NULL
 				ORDER BY name 
 				LIMIT 10
 			`).all();
@@ -501,7 +553,7 @@ export const resourceDb = {
 		return db.prepare(`
 			SELECT id, name, email 
 			FROM users 
-			WHERE name LIKE ? OR email LIKE ?
+			WHERE archived_at IS NULL AND (name LIKE ? OR email LIKE ?)
 			ORDER BY name 
 			LIMIT 10
 		`).all(searchTerm, searchTerm);
@@ -621,40 +673,23 @@ export const maintenanceDb = {
 		`).all(resourceId);
 		
 		const status = [];
-		
+		const defaultWarning = adminDb.getMaintenanceThreshold();
+
 		for (const interval of intervals) {
 			let progress = 0;
+			let remainingMinutes = null;
 			let isOverdue = false;
 			let nextDue = null;
 			
 			if (interval.interval_type === 'usage') {
-				// Calculate usage-based maintenance
-				const totalUsage = db.prepare(`
-					SELECT COALESCE(SUM(usage_minutes), 0) as total 
-					FROM access_logs 
-					WHERE resource_id = ? AND usage_minutes > 0
-				`).get(resourceId);
-				
-				const lastMaintenance = db.prepare(`
-					SELECT MAX(maintenance_date) as last_maintenance 
-					FROM maintenance_events 
+				const last = db.prepare(`
+					SELECT MAX(maintenance_date) AS serviced FROM maintenance_events
 					WHERE resource_id = ? AND interval_id = ?
 				`).get(resourceId, interval.id);
-				
-				let usageSinceLastMaintenance = totalUsage.total;
-				
-				if (lastMaintenance.last_maintenance) {
-					const usageSince = db.prepare(`
-						SELECT COALESCE(SUM(usage_minutes), 0) as total 
-						FROM access_logs 
-						WHERE resource_id = ? AND timestamp > ? AND usage_minutes > 0
-					`).get(resourceId, lastMaintenance.last_maintenance);
-					usageSinceLastMaintenance = usageSince.total;
-				}
-				
-				progress = (usageSinceLastMaintenance / interval.interval_value) * 100;
-				isOverdue = usageSinceLastMaintenance >= interval.interval_value;
-				
+				const usage = logDb.getTotalUsage(resourceId, last.serviced).total_minutes;
+				progress = (usage / interval.interval_value) * 100;
+				isOverdue = usage >= interval.interval_value;
+				remainingMinutes = Math.max(0, interval.interval_value - usage);
 			} else if (interval.interval_type === 'time') {
 				// Calculate time-based maintenance
 				const lastMaintenance = db.prepare(`
@@ -679,7 +714,12 @@ export const maintenanceDb = {
 				nextDue = nextDueDate.toISOString();
 			}
 			
+			const threshold = interval.warning_threshold
+				? 100 * (interval.interval_value - interval.warning_threshold) / interval.interval_value
+				: defaultWarning;
 			status.push({
+				remainingMinutes,
+				isWarning: !isOverdue && progress >= threshold,
 				interval_id: interval.id,
 				type: interval.interval_type,
 				value: interval.interval_value,
@@ -719,9 +759,7 @@ export const maintenanceDb = {
 				const interval = intervals.find(i => i.id === status.interval_id);
 				if (!interval) continue;
 				
-				const isWarning = status.progress >= (interval.warning_threshold || 80);
-				
-				if (status.isOverdue || isWarning) {
+				if (status.isOverdue || status.isWarning) {
 					alerts.push({
 						resourceId: resource.id,
 						resourceName: resource.name,
@@ -732,7 +770,7 @@ export const maintenanceDb = {
 						description: interval.description,
 						progress: status.progress,
 						isOverdue: status.isOverdue,
-						isWarning: isWarning && !status.isOverdue,
+						isWarning: status.isWarning,
 						nextDue: status.nextDue,
 						displayUnit: interval.display_unit,
 						intervalType: interval.interval_type
@@ -848,56 +886,25 @@ export const permissionDb = {
 // Database operations for access logs
 export const logDb = {
 	getAll(filters = {}) {
-		const db = getDb();
-		let query = `
-			SELECT 
-				al.id,
-				al.rfid,
-				al.success,
-				al.access_granted,
-				al.reason,
-				al.session_id,
-				al.session_start,
-				al.session_end,
-				al.usage_minutes,
-				al.access_time,
-				al.timestamp,
-				COALESCE(u.name, al.user_name) as user_name,
-				u.email as user_email,
-				r.resource_id,
-				r.name as resource_name,
-				r.type as resource_type
-			FROM access_logs al
-			LEFT JOIN users u ON al.user_id = u.id
-			JOIN resources r ON al.resource_id = r.id
-			WHERE 1=1
-		`;
-		const params = [];
+		return readLogs(getDb(), filters);
+	},
 
-		if (filters.resourceId) {
-			query += ' AND r.id = ?';
-			params.push(filters.resourceId);
-		}
+	counts(filters = {}) {
+		return countAttempts(getDb(), filters);
+	},
 
-		if (filters.userId) {
-			query += ' AND u.id = ?';
-			params.push(filters.userId);
-		}
-
-		if (filters.startDate) {
-			query += ' AND al.timestamp >= ?';
-			params.push(filters.startDate);
-		}
-
-		if (filters.endDate) {
-			query += ' AND al.timestamp <= ?';
-			params.push(filters.endDate);
-		}
-
-		query += ' ORDER BY al.timestamp DESC LIMIT ?';
-		params.push(filters.limit || 100);
-
-		return db.prepare(query).all(...params);
+	stats(resourceId, now = DateTime.now()) {
+		const zone = adminDb.getTimezone();
+		const today = now.setZone(zone);
+		const until = today.toISODate();
+		const range = start => this.counts({ resourceId, ...calendarRange(start.toISODate(), until, zone) });
+		const daily = range(today);
+		if (!resourceId) return daily;
+		return {
+			...this.counts({ resourceId }), today: daily.granted,
+			week: range(today.minus({ days: 6 })).granted,
+			month: range(today.startOf('month')).granted
+		};
 	},
 
 	create(log) {
@@ -914,7 +921,7 @@ export const logDb = {
 			log.resource_id,
 			log.rfid,
 			log.success ? 1 : 0,
-			(log.access_granted || log.success) ? 1 : 0,
+			log.success && !(log.session_end && !log.session_start) ? 1 : 0,
 			log.reason || '',
 			log.session_id || null,
 			log.session_start || null,
@@ -925,104 +932,60 @@ export const logDb = {
 	},
 
 	startSession(userId, resourceId, rfid) {
-		const db = getDb();
-		const stmt = db.prepare(`
-			INSERT INTO access_logs (user_id, resource_id, rfid, success, access_granted, reason, session_start) 
-			VALUES (?, ?, ?, 1, 1, 'Session started', ?)
-		`);
-		return stmt.run(userId, resourceId, rfid, new Date().toISOString());
+		return this.create({
+			user_id: userId, resource_id: resourceId, rfid, success: true,
+			reason: 'Session started', session_start: new Date().toISOString()
+		});
 	},
 
-	endSession(logId, endTime = null, endingUserId = null) {
+	endSession(logId, resourceId, endingUserId = null) {
 		const db = getDb();
-		const endTimestamp = endTime || new Date().toISOString();
-		
-		// Get the session data to determine who started it and calculate duration
-		const log = db.prepare('SELECT session_start, user_id, resource_id, rfid FROM access_logs WHERE id = ?').get(logId);
-		
-		let usageMinutes = 0;
-		if (log && log.session_start) {
-			const start = new Date(log.session_start);
-			const end = new Date(endTimestamp);
-			usageMinutes = Math.floor((end - start) / (1000 * 60)); // Convert to minutes
-		}
-		
-		// Update the original log entry with session_end and usage_minutes for reference
-		const updateStmt = db.prepare(`
-			UPDATE access_logs SET 
-				session_end = ?, 
-				usage_minutes = ?
-			WHERE id = ?
-		`);
-		updateStmt.run(endTimestamp, usageMinutes, logId);
-		
-		// Create a separate log entry for the session end
-		// Determine reason based on who is ending the session
-		let reason = 'Session ended'; // Default (forced termination)
-		if (endingUserId && log && endingUserId === log.user_id) {
-			reason = 'Session completed'; // Same user ending their own session
-		}
-		
-		const endLogStmt = db.prepare(`
-			INSERT INTO access_logs (user_id, resource_id, rfid, success, access_granted, reason, session_end, usage_minutes, access_time) 
-			VALUES (?, ?, ?, 1, 1, ?, ?, ?, ?)
-		`);
-		return endLogStmt.run(log.user_id, log.resource_id, log.rfid, reason, endTimestamp, usageMinutes, endTimestamp);
+		return db.transaction(() => {
+			const end = new Date().toISOString();
+			const session = db.prepare(`
+				UPDATE access_logs SET session_end = @end,
+					usage_minutes = MAX(0, CAST((unixepoch(@end, 'subsec') - unixepoch(session_start, 'subsec')) / 60 AS INTEGER))
+				WHERE id = @logId AND resource_id = @resourceId
+					AND session_start IS NOT NULL AND session_end IS NULL
+					AND (@endingUserId IS NULL OR user_id = @endingUserId)
+				RETURNING user_id, resource_id, rfid
+			`).get({ end, logId, resourceId, endingUserId });
+			if (!session) return false;
+
+			// The original session owns the usage. This row is only an audit event.
+			this.create({
+				...session, success: true, session_end: end, session_id: String(logId),
+				reason: endingUserId ? 'Session completed' : 'Session ended'
+			});
+			return true;
+		})();
 	},
 
 	getActiveSession(resourceId) {
-		const db = getDb();
-		return db.prepare(`
-			SELECT al.*, u.name as user_name, r.name as resource_name
-			FROM access_logs al
-			LEFT JOIN users u ON al.user_id = u.id
-			JOIN resources r ON al.resource_id = r.id
-			WHERE al.resource_id = ? AND al.session_start IS NOT NULL AND al.session_end IS NULL
-			ORDER BY al.session_start DESC
-			LIMIT 1
-		`).get(resourceId);
+		return this.getAll({ resourceId, active: true, limit: 1 })[0];
 	},
 
 	getAllActiveSessions() {
-		const db = getDb();
-		return db.prepare(`
-			SELECT al.*, u.name as user_name, r.name as resource_name, r.type as resource_type
-			FROM access_logs al
-			LEFT JOIN users u ON al.user_id = u.id
-			JOIN resources r ON al.resource_id = r.id
-			WHERE al.session_start IS NOT NULL AND al.session_end IS NULL
-			ORDER BY al.session_start DESC
-		`).all();
+		return this.getAll({ active: true, limit: -1 });
 	},
 
 	getTotalUsage(resourceId, since = null) {
-		const db = getDb();
-		let query = `
-			SELECT COALESCE(SUM(usage_minutes), 0) as total_minutes
-			FROM access_logs 
-			WHERE resource_id = ? AND usage_minutes > 0
-		`;
-		const params = [resourceId];
-		
-		if (since) {
-			query += ' AND timestamp >= ?';
-			params.push(since);
-		}
-		
-		return db.prepare(query).get(...params);
+		// Count session rows only. Older databases also recorded the duration
+		// on a separate end event. Clip sessions spanning a maintenance reset.
+		return getDb().prepare(`
+			SELECT CAST(COALESCE(SUM(MAX(0,
+				ROUND(unixepoch(COALESCE(session_end, 'now'), 'subsec') * 1000) -
+				ROUND(MAX(unixepoch(session_start, 'subsec'), COALESCE(unixepoch(@since, 'subsec'), 0)) * 1000)
+			 )), 0) / 60000 AS INTEGER) +
+				(SELECT COALESCE(SUM(minutes),0) FROM machine_jobs
+				 WHERE resource_id=@id AND voided_at IS NULL
+				 AND (@since IS NULL OR julianday(submitted_at) > julianday(@since))) AS total_minutes
+			FROM access_logs WHERE resource_id = @id AND session_start IS NOT NULL
+		`).get({ since, id: resourceId });
 	},
 
 	getRecentAccess(resourceId) {
-		const db = getDb();
-		return db.prepare(`
-			SELECT al.*, u.name as user_name, r.name as resource_name
-			FROM access_logs al
-			LEFT JOIN users u ON al.user_id = u.id
-			JOIN resources r ON al.resource_id = r.id
-			WHERE al.resource_id = ? AND al.success = 1
-			ORDER BY al.access_time DESC
-			LIMIT 1
-		`).get(resourceId);
+		return this.getAll({ resourceId, success: 1, attemptsOnly: true, limit: 1 })[0];
 	}
 };
 
@@ -1034,22 +997,16 @@ export const adminDb = {
 		return adminExists.count === 0;
 	},
 
-	createInitialAdmin(username, password) {
+	async createInitialAdmin(username, password) {
 		const db = getDb();
 		const apiKey = generateApiKey();
-		const passwordHash = hashPassword(password);
+		const passwordHash = await hashPassword(password);
 		
 		const stmt = db.prepare(`
 			INSERT INTO admin (username, password_hash, api_key) 
-			VALUES (?, ?, ?)
+			SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM admin)
 		`);
-		stmt.run(username, passwordHash, apiKey);
-		
-		console.log('Initial admin user created:');
-		console.log('Username:', username);
-		console.log('API Key:', apiKey);
-		
-		return { username, apiKey };
+		return stmt.run(username, passwordHash, apiKey);
 	},
 
 	verifyApiKey(apiKey) {
@@ -1057,20 +1014,27 @@ export const adminDb = {
 		return db.prepare('SELECT * FROM admin WHERE api_key = ?').get(apiKey);
 	},
 
-	verifyLogin(username, password) {
+	async verifyLogin(username, password) {
 		const db = getDb();
 		const admin = db.prepare('SELECT * FROM admin WHERE username = ?').get(username);
-		if (admin && verifyPassword(password, admin.password_hash)) {
+		if (admin && await verifyPassword(password, admin.password_hash)) {
+			if (!admin.password_hash.startsWith('scrypt$')) {
+				db.prepare('UPDATE admin SET password_hash = ? WHERE id = ? AND password_hash = ?')
+					.run(await hashPassword(password), admin.id, admin.password_hash);
+			}
 			return admin;
 		}
 		return null;
 	},
 
-	updatePassword(id, newPassword) {
+	async updatePassword(id, newPassword) {
 		const db = getDb();
-		const passwordHash = hashPassword(newPassword);
+		const passwordHash = await hashPassword(newPassword);
 		const stmt = db.prepare('UPDATE admin SET password_hash = ? WHERE id = ?');
-		return stmt.run(passwordHash, id);
+		return db.transaction(() => {
+			db.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').run(id);
+			return stmt.run(passwordHash, id);
+		})();
 	},
 
 	regenerateApiKey(id) {
@@ -1084,12 +1048,6 @@ export const adminDb = {
 	getAdmin() {
 		const db = getDb();
 		return db.prepare('SELECT * FROM admin LIMIT 1').get();
-	},
-
-	updatePrimaryColor(id, primaryColor) {
-		const db = getDb();
-		const stmt = db.prepare('UPDATE admin SET primary_color = ? WHERE id = ?');
-		return stmt.run(primaryColor, id);
 	},
 
 	updateThemeColors(id, colors) {
@@ -1111,30 +1069,6 @@ export const adminDb = {
 			colors.logo_font_color,
 			id
 		);
-	},
-
-	updateNavigationColor(id, navigationColor) {
-		const db = getDb();
-		const stmt = db.prepare('UPDATE admin SET navigation_color = ? WHERE id = ?');
-		return stmt.run(navigationColor, id);
-	},
-
-	updateLinkColor(id, linkColor) {
-		const db = getDb();
-		const stmt = db.prepare('UPDATE admin SET link_color = ? WHERE id = ?');
-		return stmt.run(linkColor, id);
-	},
-
-	updateLogoColor(id, logoColor) {
-		const db = getDb();
-		const stmt = db.prepare('UPDATE admin SET logo_color = ? WHERE id = ?');
-		return stmt.run(logoColor, id);
-	},
-
-	updateLogoFontColor(id, logoFontColor) {
-		const db = getDb();
-		const stmt = db.prepare('UPDATE admin SET logo_font_color = ? WHERE id = ?');
-		return stmt.run(logoFontColor, id);
 	},
 
 	// Data retention settings
@@ -1203,7 +1137,7 @@ export const adminDb = {
 		
 		const stmt = db.prepare(`
 			DELETE FROM access_logs 
-			WHERE timestamp < ?
+			WHERE timestamp < datetime(?) AND (session_start IS NULL OR session_end IS NOT NULL)
 		`);
 		
 		const result = stmt.run(cutoffDate.toISOString());

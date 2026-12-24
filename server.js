@@ -10,8 +10,21 @@ const isInBuild = __dirname.endsWith('build');
 const handlerPath = isInBuild ? './handler.js' : './build/handler.js';
 const websocketPath = isInBuild ? '../src/lib/websocket.js' : './src/lib/websocket.js';
 
+// Allow a 5 MiB signed waiver plus multipart overhead.
+process.env.BODY_SIZE_LIMIT ??= '6291456';
 const { handler } = await import(handlerPath);
 const { rfidWebSocket } = await import(websocketPath);
+
+const { mailReady, processMail } = await import(isInBuild ? '../src/lib/server/mail.js' : './src/lib/server/mail.js');
+const { processWelcomes } = await import(isInBuild ? '../src/lib/server/welcome.js' : './src/lib/server/welcome.js');
+if (mailReady()) {
+	const drain = async () => {
+		try { await processWelcomes(); await processMail(); }
+		catch { console.error('Email queue unavailable'); }
+		finally { setTimeout(drain, 5000).unref(); }
+	};
+	drain();
+}
 
 const port = process.env.PORT || 3000;
 const host = process.env.HOST || '0.0.0.0';

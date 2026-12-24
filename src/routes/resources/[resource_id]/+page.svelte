@@ -1,4 +1,5 @@
 <script>
+	import MachineTraining from '$lib/components/MachineTraining.svelte';
 	import { enhance } from '$app/forms';
 	import Breadcrumb from '$lib/components/Breadcrumb.svelte';
 	import { createDateFormatter } from '$lib/utils/datetime.js';
@@ -94,7 +95,7 @@
 	// Format interval in the user's original input format
 	function formatIntervalInOriginalUnit(minutes, displayUnit, isWarning = false) {
 		if (!minutes || minutes === 0) {
-			return isWarning ? 'No warning set' : '0 minutes';
+			return isWarning ? 'Use default' : '0 minutes';
 		}
 		
 		if (!displayUnit) return '0 minutes';
@@ -130,6 +131,10 @@
 	
 	// Calculate time until next maintenance
 	function getNextDueMessage(interval) {
+		if (!interval.enabled) return 'Disabled';
+		if (interval.interval_type === 'usage') {
+			return interval.isOverdue ? 'Maintenance due' : formatDuration(interval.remainingMinutes) + ' of use remaining';
+		}
 		if (!interval.nextDue) {
 			return 'No maintenance scheduled';
 		}
@@ -161,9 +166,9 @@
 	}
 	
 	// Get progress bar color based on progress percentage
-	function getProgressColor(progress, isOverdue) {
-		if (isOverdue) return 'bg-red-500';
-		if (progress >= 80) return 'bg-yellow-500';
+	function getProgressColor(interval) {
+		if (interval.isOverdue) return 'bg-red-500';
+		if (interval.isWarning) return 'bg-yellow-500';
 		return 'bg-green-500';
 	}
 	
@@ -186,44 +191,6 @@
 		return status === 'online' ? '●' : '○';
 	}
 	
-	// Calculate usage statistics for doors
-	function getUsageStats(logs) {
-		const now = new Date();
-		
-		// Get start of today (00:00:00 local time)
-		const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-		
-		// Get 7 days ago from start of today
-		const weekStart = new Date(todayStart.getTime() - 6 * 24 * 60 * 60 * 1000); // 6 days ago + today = 7 days
-		
-		// Get first day of current month
-		const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-		
-		const successfulAccess = logs.filter(log => log.access_granted);
-		
-		const todayCount = successfulAccess.filter(log => {
-			const logDate = new Date(log.access_time);
-			const logDateStart = new Date(logDate.getFullYear(), logDate.getMonth(), logDate.getDate());
-			return logDateStart.getTime() === todayStart.getTime();
-		}).length;
-		
-		const weekCount = successfulAccess.filter(log => {
-			const logDate = new Date(log.access_time);
-			const logDateStart = new Date(logDate.getFullYear(), logDate.getMonth(), logDate.getDate());
-			return logDateStart >= weekStart;
-		}).length;
-		
-		const monthCount = successfulAccess.filter(log => {
-			const logDate = new Date(log.access_time);
-			return logDate >= monthStart;
-		}).length;
-		
-		return {
-			today: todayCount,
-			week: weekCount,
-			month: monthCount
-		};
-	}
 </script>
 
 <svelte:head>
@@ -240,7 +207,7 @@
 			</div>
 		{/if}
 
-		{#if form?.success}
+		{#if form?.success || form?.message}
 			<div class="mb-4 rounded-md bg-green-50 p-4">
 				<div class="text-sm text-green-700">
 					{form.message}
@@ -267,7 +234,7 @@
 				<div class="flex items-center space-x-4">
 					<span class="{getConnectionStatusColor(data.resource.connection_status)} text-lg flex items-center" title="Connection Status">
 						{getConnectionStatusIcon(data.resource.connection_status)}
-						<span class="ml-2 text-sm text-gray-600">{data.resource.connection_status}</span>
+						<span class="ml-2 text-sm text-gray-600">{data.resource.manual_usage ? 'QR tracking' : data.resource.connection_status}</span>
 					</span>
 					<span class="px-3 py-1 rounded-full text-sm font-medium {data.resource.enabled ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}">
 						{data.resource.enabled ? 'Enabled' : 'Disabled'}
@@ -276,6 +243,47 @@
 			</div>
 		</div>
 
+		{#if data.training}
+			{#key data.resource.id}
+				<MachineTraining training={data.training} preview={form?.preview}/>
+			{/key}
+		{/if}
+		{#if data.link}
+			<div class="panel row mb-6">
+				<div id="job-label" class="text-center mx-auto">
+					<h2 class="subheading">{data.resource.name}</h2>
+					<img width="190" height="190" class="mx-auto" src={data.qr} alt="Scan to log job time" />
+					<p class="font-semibold">Scan after use to log job time</p>
+				</div>
+				<div class="stack flex-1">
+					<h2 class="subheading">QR job tracking</h2>
+					<p class="muted">Place this label on the machine. Members sign in, complete any required training and enter their run time. Each entry counts toward usage-based maintenance.</p>
+					<a class="textlink break-all" href={data.link}>{data.link}</a>
+					<div class="flex flex-wrap gap-3">
+						<button class="secondary" on:click={() => window.print()}>Print label</button>
+						<a class="secondary" href={data.qr} download={data.resource.resource_id + '.png'}>Download QR</a>
+					</div>
+				</div>
+			</div>
+		{/if}
+		{#if data.link || data.jobs.length}
+			<details class="panel mb-6" open={!!data.jobs.length}>
+				<summary class="font-semibold cursor-pointer">Recent job reports</summary>
+				{#each data.jobs as job}
+					<div class="row mt-3 border-t pt-3">
+						<div class="min-w-0 break-words"><strong>{job.name} · {job.minutes} min</strong>
+							<p class="muted">{dateFormatter.formatDateTimeShort(job.submitted_at)}{job.note ? ' · ' + job.note : ''}</p>
+						</div>
+						{#if job.voided_at}<span class="tag">Voided</span>
+						{:else}
+							<form method="POST" action="?/voidJob" on:submit={e => !confirm('Remove this job from maintenance totals?') && e.preventDefault()}>
+								<button name="id" value={job.id} class="caution">Void job</button>
+							</form>
+						{/if}
+					</div>
+				{:else}<p class="muted mt-3">No time reported yet.</p>{/each}
+			</details>
+		{/if}
 		<!-- Resource Info -->
 		<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
 			<!-- Basic Info -->
@@ -298,7 +306,7 @@
 								<dd class="text-sm text-gray-900">{data.resource.category}</dd>
 							</div>
 						{/if}
-						{#if data.resource.type === 'machine'}
+						{#if data.resource.type === 'machine' && !data.resource.manual_usage}
 							<div>
 								<dt class="text-sm font-medium text-gray-500">Card Required During Use</dt>
 								<dd class="text-sm text-gray-900">{data.resource.require_card_present ? 'Yes' : 'No'}</dd>
@@ -331,15 +339,15 @@
 								{#each data.accessLogs as log}
 									<div class="flex justify-between items-center py-2 border-b border-gray-100 last:border-0">
 										<div>
-											<p class="text-sm font-medium text-gray-900">{log.user_name || `User ${log.user_id}`}</p>
-											<p class="text-xs text-gray-500">{dateFormatter.formatDateTimeShort(log.access_time)}</p>
-											{#if log.reason && (log.reason === 'Session started' || log.reason === 'Session completed' || log.reason === 'Session ended')}
+											<p class="text-sm font-medium text-gray-900">{log.user_name || 'Unknown member'}</p>
+											<p class="text-xs text-gray-500">{dateFormatter.formatDateTimeShort(log.timestamp)}</p>
+											{#if log.reason}
 												<p class="text-xs text-blue-600">{log.reason}</p>
 											{/if}
 										</div>
 										<div class="text-right">
-											<span class="text-xs px-2 py-1 rounded-full {log.access_granted ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}">
-												{log.access_granted ? 'Granted' : 'Denied'}
+											<span class="text-xs px-2 py-1 rounded-full {log.success ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}">
+												{log.outcome}
 											</span>
 											{#if log.usage_minutes}
 												<p class="text-xs text-gray-500 mt-1">{formatDuration(log.usage_minutes)} session</p>
@@ -419,7 +427,7 @@
 										<div class="mt-3">
 											<div class="w-full bg-gray-200 rounded-full h-2">
 												<div 
-													class="h-2 rounded-full {getProgressColor(interval.progress, interval.isOverdue)}" 
+													class="h-2 rounded-full {getProgressColor(interval)}"
 													style="width: {Math.min(interval.progress, 100)}%"
 												></div>
 											</div>
@@ -497,7 +505,7 @@
 					</div>
 				</div>
 			{:else}
-				{@const stats = getUsageStats(data.accessLogs)}
+				{@const stats = data.stats}
 				<!-- Door usage stats -->
 				<div class="lg:col-span-2">
 					<div class="bg-white rounded-lg shadow border p-6">
@@ -510,7 +518,7 @@
 							</div>
 							<div>
 								<p class="text-2xl font-bold text-green-600">{stats.week}</p>
-								<p class="text-sm text-gray-500">This Week</p>
+								<p class="text-sm text-gray-500">Last 7 days</p>
 							</div>
 							<div>
 								<p class="text-2xl font-bold text-purple-600">{stats.month}</p>
@@ -526,15 +534,15 @@
 						<div class="space-y-4">
 							<div class="flex justify-between">
 								<span class="text-sm text-gray-600">Total Access Attempts:</span>
-								<span class="text-sm font-medium text-gray-900">{data.accessLogs.length}</span>
+								<span class="text-sm font-medium text-gray-900">{stats.total}</span>
 							</div>
 							<div class="flex justify-between">
 								<span class="text-sm text-gray-600">Successful Access:</span>
-								<span class="text-sm font-medium text-green-600">{data.accessLogs.filter(log => log.access_granted).length}</span>
+								<span class="text-sm font-medium text-green-600">{stats.granted}</span>
 							</div>
 							<div class="flex justify-between">
 								<span class="text-sm text-gray-600">Denied Access:</span>
-								<span class="text-sm font-medium text-red-600">{data.accessLogs.filter(log => !log.access_granted).length}</span>
+								<span class="text-sm font-medium text-red-600">{stats.denied}</span>
 							</div>
 						</div>
 					</div>
@@ -642,7 +650,7 @@
 							placeholder="Warn this many {newInterval.interval_unit} before due"
 							class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 sm:text-sm"
 						/>
-						<p class="text-xs text-gray-500 mt-1">Warn this many {newInterval.interval_unit} before maintenance is due</p>
+						<p class="text-xs text-gray-500 mt-1">Warn this many {newInterval.interval_unit} before maintenance is due. Use 0 for the default threshold.</p>
 					</div>
 				</div>
 				
@@ -763,7 +771,7 @@
 							min="0"
 							class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 sm:text-sm"
 						/>
-						<p class="text-xs text-gray-500 mt-1">Warn this many {editingInterval.interval_unit} before maintenance is due</p>
+						<p class="text-xs text-gray-500 mt-1">Warn this many {editingInterval.interval_unit} before maintenance is due. Use 0 for the default threshold.</p>
 					</div>
 				</div>
 				

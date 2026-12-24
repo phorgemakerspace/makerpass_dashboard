@@ -103,7 +103,7 @@
 	// Format interval in the user's original input format
 	function formatIntervalInOriginalUnit(minutes, displayUnit, isWarning = false) {
 		if (!minutes || minutes === 0) {
-			return isWarning ? 'No warning set' : '0 minutes';
+			return isWarning ? 'Use default' : '0 minutes';
 		}
 		
 		if (!displayUnit) return '0 minutes';
@@ -143,6 +143,10 @@
 	
 	// Calculate time until next maintenance
 	function getNextDueMessage(interval) {
+		if (!interval.enabled) return 'Disabled';
+		if (interval.interval_type === 'usage') {
+			return interval.isOverdue ? 'Maintenance due' : formatDuration(interval.remainingMinutes) + ' of use remaining';
+		}
 		if (!interval.nextDue) {
 			return 'No maintenance scheduled';
 		}
@@ -174,9 +178,9 @@
 	}
 	
 	// Get progress bar color based on progress percentage
-	function getProgressColor(progress, isOverdue) {
-		if (isOverdue) return 'bg-red-500';
-		if (progress >= 80) return 'bg-yellow-500';
+	function getProgressColor(interval) {
+		if (interval.isOverdue) return 'bg-red-500';
+		if (interval.isWarning) return 'bg-yellow-500';
 		return 'bg-green-500';
 	}
 	
@@ -185,7 +189,7 @@
 		if (interval.isOverdue) {
 			return { status: 'overdue', color: 'text-red-600', bg: 'bg-red-100' };
 		}
-		if (interval.progress >= 80) {
+		if (interval.isWarning) {
 			return { status: 'warning', color: 'text-yellow-600', bg: 'bg-yellow-100' };
 		}
 		return { status: 'ok', color: 'text-green-600', bg: 'bg-green-100' };
@@ -213,11 +217,11 @@
 		{:else}
 			<!-- Summary stats -->
 			{@const allIntervals = data.maintenanceData.flatMap(({ resource, intervals }) => 
-				intervals.map(interval => ({ ...interval, resource }))
+				intervals.filter(interval => interval.enabled).map(interval => ({ ...interval, resource }))
 			)}
 			{@const overdueCount = allIntervals.filter(i => i.isOverdue).length}
-			{@const warningCount = allIntervals.filter(i => !i.isOverdue && i.progress >= 80).length}
-			{@const upToDateCount = allIntervals.filter(i => !i.isOverdue && i.progress < 80).length}
+			{@const warningCount = allIntervals.filter(i => !i.isOverdue && i.isWarning).length}
+			{@const upToDateCount = allIntervals.filter(i => !i.isOverdue && !i.isWarning).length}
 			
 			<div class="mb-8 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
 				<div class="bg-white rounded-lg shadow border p-3 sm:p-4 text-center">
@@ -252,7 +256,7 @@
 
 			<!-- Maintenance Tasks List -->
 			{@const allTasks = allIntervals
-				.filter(task => task.progress >= (data.settings?.maintenance_threshold || 75))
+				.filter(task => task.isWarning || task.progress >= (data.settings?.maintenance_threshold || 75))
 				.sort((a, b) => {
 					// Sort by priority: overdue first, then by progress percentage (highest first)
 					if (a.isOverdue && !b.isOverdue) return -1;
@@ -301,7 +305,7 @@
 											<div class="flex-shrink-0">
 												{#if task.isOverdue}
 													<div class="w-3 h-3 bg-red-500 rounded-full"></div>
-												{:else if task.progress >= 80}
+												{:else if task.isWarning}
 													<div class="w-3 h-3 bg-yellow-500 rounded-full"></div>
 												{:else}
 													<div class="w-3 h-3 bg-green-500 rounded-full"></div>
@@ -317,7 +321,7 @@
 													<span class="text-xs px-2 py-1 rounded-full {status.bg} {status.color} flex-shrink-0">
 														{#if task.isOverdue}
 															Overdue
-														{:else if task.progress >= 80}
+														{:else if task.isWarning}
 															Due Soon
 														{:else}
 															On Track
@@ -340,7 +344,7 @@
 										<div class="flex items-center space-x-3 sm:space-x-4">
 											<div class="flex-1">
 												<div class="w-full bg-gray-200 rounded-full h-2">
-													<div class="h-2 rounded-full {getProgressColor(task.progress, task.isOverdue)}" 
+													<div class="h-2 rounded-full {getProgressColor(task)}"
 														 style="width: {Math.min(task.progress, 100)}%"></div>
 												</div>
 											</div>

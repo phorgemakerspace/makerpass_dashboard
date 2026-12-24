@@ -1,9 +1,9 @@
 import { userDb, resourceDb, logDb, maintenanceDb, adminDb } from '$lib/database.js';
 
 export async function load() {
-	const users = userDb.getAll();
+	const users = userDb.getAll().filter(user => !user.archived_at);
 	const resources = resourceDb.getAll();
-	const recentLogs = logDb.getAll({ limit: 10 });
+	const recentLogs = logDb.getAll({ limit: 10, attemptsOnly: true });
 	const activeSessions = logDb.getAllActiveSessions();
 	const maintenanceAlerts = maintenanceDb.getAllMaintenanceAlerts();
 	
@@ -12,11 +12,7 @@ export async function load() {
 	const machines = resources.filter(r => r.type === 'machine').length;
 	const onlineResources = resources.filter(r => r.connection_status === 'online').length;
 	
-	// Count successful vs failed access attempts today
-	const today = new Date().toISOString().split('T')[0];
-	const todayLogs = logDb.getAll({ startDate: today + ' 00:00:00', endDate: today + ' 23:59:59', limit: 1000 });
-	const successfulToday = todayLogs.filter(log => log.success).length;
-	const failedToday = todayLogs.filter(log => !log.success).length;
+	const { granted: successfulToday, denied: failedToday } = logDb.stats();
 
 	// Get timezone setting
 	const timezone = adminDb.getTimezone();

@@ -1,154 +1,96 @@
-import { error, fail, redirect } from '@sveltejs/kit';
-import Database from 'better-sqlite3';
-import { env } from '$env/dynamic/private';
+import { memberTraining, updateTraining } from '$lib/server/training.js';
+import { action } from '$lib/server/community.js';
+import { attachment, completeWaiver, voidWaiver, waiverHistory, today } from '$lib/server/waivers.js';
+import { hasPassword } from '$lib/server/accounts.js';
+import { preview, queueWelcome, welcomeStatus, welcomeWithSetup } from '$lib/server/welcome.js';
+import { mailReady } from '$lib/server/mail.js';
+import { needsWaiver } from '$lib/access.js';
+import { completions } from '$lib/server/lms.js';
+import { requestCode } from '$lib/server/portal.js';
+import { attendeeTickets } from '$lib/server/events.js';
+import { error, fail } from '@sveltejs/kit';
+import { adminDb, getDb, settingsDb, logDb, permissionDb, userDb } from '$lib/database.js';
+import { getStripeClient } from '$lib/server/stripe.js';
+import { billingAction, billingView } from '$lib/server/billing.js';
+import { logActivity, saveMember } from '$lib/server/members.js';
 
-const db = new Database(env.DATABASE_PATH || './makerpass.db');
-
-export async function load({ params }) {
-	const userId = parseInt(params.id);
-	
-	if (isNaN(userId)) {
-		throw error(404, 'User not found');
-	}
-
-	// Get user details
-	const user = db.prepare(`
-		SELECT id, name, email, rfid, enabled, 
-			   address, customer_id, subscription_type, 
-			   subscription_expires, created_at, updated_at
-		FROM users 
-		WHERE id = ?
-	`).get(userId);
-
-	if (!user) {
-		throw error(404, 'User not found');
-	}
-
-	// Get user permissions
-	const permissions = db.prepare(`
-		SELECT r.id, r.name, r.type
-		FROM resources r
-		JOIN user_resources ur ON r.id = ur.resource_id
-		WHERE ur.user_id = ?
-		ORDER BY r.name
-	`).all(userId);
-
-	// Get all available resources
-	const allResources = db.prepare(`
-		SELECT id, name, type
-		FROM resources
-		ORDER BY name
-	`).all();
-
-	// Get user activity logs (recent access)
-	const recentActivity = db.prepare(`
-		SELECT al.timestamp, r.name as resource_name, r.type as resource_type
-		FROM access_logs al
-		JOIN resources r ON al.resource_id = r.id
-		WHERE al.user_id = ?
-		ORDER BY al.timestamp DESC
-		LIMIT 10
-	`).all(userId);
-
-	// Get settings to check if Stripe integration is enabled
-	const settings = db.prepare(`
-		SELECT key, value
-		FROM settings
-		WHERE key IN ('stripe_enabled', 'stripe_public_key')
-	`).all();
-
-	const settingsMap = settings.reduce((acc, setting) => {
-		acc[setting.key] = setting.value;
-		return acc;
-	}, {});
-
+export async function load({ params, url }) {
+	const db = getDb();
+	const member = userDb.getById(Number(params.id));
+	if (!member) error(404, 'Member not found');
+	const stripe = getStripeClient();
 	return {
-		user: {
-			...user,
-			permissions
-		},
-		allResources,
-		recentActivity,
-		settings: settingsMap
+		training: completions(member.id), machineTraining: memberTraining(member.id,true),
+		waivers: waiverHistory(member.id,true), today: today(),
+		hasPassword: hasPassword(member.id), welcome: preview(member,url.origin), delivery: welcomeStatus(member.id), mail: mailReady(),
+		user: { ...member, needs_waiver: needsWaiver(member.id), permissions: permissionDb.getUserPermissions(member.id) },
+		allResources: db.prepare('SELECT id, name, type FROM resources ORDER BY name').all(),
+		recentActivity: logDb.getAll({ userId: member.id, limit: 10 }),
+		registrations: attendeeTickets(null, member.id),
+		history: db.prepare('SELECT * FROM member_activity WHERE user_id = ? ORDER BY id DESC LIMIT 25').all(member.id),
+		timezone: adminDb.getTimezone(),
+		stripeEnabled: !!stripe,
+		live: !settingsDb.get('stripe_secret_key')?.includes('_test_'),
+		billing: await billingView(stripe, member)
 	};
 }
 
 export const actions = {
-	updateUser: async ({ request, params }) => {
-		const userId = parseInt(params.id);
+	training: ({ params, request }) => action(async () =>
+		updateTraining({ memberId: Number(params.id) }, await request.formData())),
+	external: ({ params, request }) => action(async () => {
+		if (Number(request.headers.get('content-length')) > 6 * 1024 * 1024)
+			return fail(413, { error: 'Choose a signed copy up to 5 MB.' });
+		const form = await request.formData();
+		completeWaiver(Number(params.id),form,true,await attachment(form.get('file')));
+		return { message: 'External waiver recorded.' };
+	}),
+	voidWaiver: ({ params, request }) => action(async () => {
+		voidWaiver(Number(params.id), Number((await request.formData()).get('record')));
+		return { message: 'Waiver completion voided.' };
+	}),
+	welcome: ({ params, request, url }) => action(async () => {
 		const data = await request.formData();
-
-		const name = data.get('name');
-		const email = data.get('email');
-		const rfid = data.get('rfid')?.trim(); // Trim whitespace
-		const enabled = data.get('enabled') === 'true';
-		const address = data.get('address');
-
-		if (!name || !email || !rfid) {
-			return fail(400, { error: 'Name, email, and RFID are required' });
-		}
-
-		// Validate RFID format (8 hex characters)
-		if (!/^[0-9A-Fa-f]{8}$/.test(rfid)) {
-			const invalidChars = rfid.split('').filter(char => !/[0-9A-Fa-f]/.test(char));
-			const errorMessage = invalidChars.length > 0 
-				? `RFID must contain only hexadecimal characters (0-9, A-F). Invalid characters found: ${invalidChars.join(', ')}`
-				: `RFID must be exactly 8 hexadecimal characters. Got: "${rfid}" (length: ${rfid.length})`;
-			
-			return fail(400, { error: errorMessage });
-		}
-
-		// Check if RFID is already in use by another user
-		const existingRfid = db.prepare('SELECT id FROM users WHERE rfid = ? AND id != ?').get(rfid.toUpperCase(), userId);
-		if (existingRfid) {
-			return fail(400, { error: 'RFID is already in use by another user' });
-		}
-
-		try {
-			// Update user
-			db.prepare(`
-				UPDATE users 
-				SET name = ?, email = ?, rfid = ?, enabled = ?, address = ?, updated_at = CURRENT_TIMESTAMP
-				WHERE id = ?
-			`).run(name, email, rfid.toUpperCase(), enabled ? 1 : 0, address || null, userId);
-
-			// Update permissions
-			const resourcePermissions = data.getAll('resource_permissions');
-			
-			// Delete existing permissions
-			db.prepare('DELETE FROM user_resources WHERE user_id = ?').run(userId);
-			
-			// Insert new permissions
-			const insertPermission = db.prepare('INSERT INTO user_resources (user_id, resource_id) VALUES (?, ?)');
-			for (const resourceId of resourcePermissions) {
-				insertPermission.run(userId, parseInt(resourceId));
-			}
-
-			return { success: true, message: 'User updated successfully' };
-		} catch (err) {
-			console.error('Error updating user:', err);
-			return fail(500, { error: 'Failed to update user' });
-		}
+		queueWelcome(Number(params.id),url.origin,data.get('mode'),data.get('key'));
+		return { message: data.get('mode') === 'manual' ? 'Manual delivery recorded.' : 'Welcome email queued.' };
+	}),
+	setupLink: ({ params, url }) => {
+		const member = userDb.getById(Number(params.id));
+		if (!member || member.archived_at || hasPassword(member.id))
+			return fail(409, { error: 'Member unavailable or already activated.' });
+		const message = preview(member,url.origin);
+		const setup = welcomeWithSetup(member.id,message.body,url.origin);
+		logActivity(member.id, 'Account setup link generated', 'Expires in 24 hours');
+		return { setup: { ...setup, memberId:member.id, email:member.email, subject:message.subject } };
 	},
-
-	deleteUser: async ({ params }) => {
-		const userId = parseInt(params.id);
-		
-		try {
-			// Delete user permissions first
-			db.prepare('DELETE FROM user_resources WHERE user_id = ?').run(userId);
-			
-			// Delete the user
-			const result = db.prepare('DELETE FROM users WHERE id = ?').run(userId);
-			
-			if (result.changes === 0) {
-				return fail(404, { error: 'User not found' });
+	invite: async ({ params, url }) => {
+		const member = userDb.getById(Number(params.id));
+		if (!member || member.archived_at) return fail(400, { error: 'Member unavailable.' });
+		let invite;
+		await requestCode(member.email.trim().toLowerCase(), 'staff-' + member.id, async (email, subject, message) => {
+			invite = { email, message: url.origin + '/account?code=1 — ' + message };
+		});
+		if (!invite) return fail(429, { error: 'Wait a minute before generating a new code.' });
+		logActivity(member.id, 'Staff generated a sign-in code', 'Expires in ten minutes');
+		return { invite };
+	},
+	updateUser: async ({ request, params }) => saveMember(await request.formData(), Number(params.id)),
+	billing: async ({ request, params }) => billingAction(getStripeClient(), Number(params.id), await request.formData()),
+	archive: async ({ params, request }) => {
+		const archive = (await request.formData()).get('archive') === 'yes';
+		const id = Number(params.id);
+		const db = getDb();
+		return db.transaction(() => {
+			const member = userDb.getById(id);
+			if (!member) return fail(404, { error: 'Member not found.' });
+			if (archive && logDb.getAllActiveSessions().some(session => session.user_id === id)) {
+				return fail(409, { error: 'End active machine sessions before archiving.' });
 			}
-		} catch (err) {
-			console.error('Error deleting user:', err);
-			return fail(500, { error: 'Failed to delete user' });
-		}
-
-		throw redirect(303, '/users');
+			db.prepare('UPDATE users SET archived_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+				.run(archive ? new Date().toISOString() : null, id);
+			const message = archive ? 'Member archived.' : 'Member restored.';
+			logActivity(id, message, 'Stripe billing unchanged');
+			return { success: true, message };
+		}).immediate();
 	}
 };

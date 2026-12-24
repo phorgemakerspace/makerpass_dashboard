@@ -1,6 +1,6 @@
 <script>
+	import { downloadCsv } from '$lib/csv.js';
 	import { goto } from '$app/navigation';
-	import { page } from '$app/stores';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import Button from '$lib/components/Button.svelte';
@@ -39,50 +39,25 @@
 		goto('/logs', { replaceState: true });
 	}
 	
-	function getReasonText(reason) {
-		const reasonMap = {
-			'granted': 'Access Granted',
-			'denied': 'Access Denied',
-			'invalid_rfid': 'Invalid RFID',
-			'access_not_permitted': 'Access Not Permitted',
-			'invalid_resource': 'Invalid Resource',
-			'server_error': 'Server Error',
-			'Access granted': 'Access Granted',
-			'Session started': 'Session Started',
-			'Session ended': 'Session Ended',
-			'Session completed': 'Session Completed'
-		};
-		return reasonMap[reason] || reason;
-	}
-
 	function exportLogs() {
 		const headers = ['Timestamp', 'Status', 'User', 'User Email', 'Resource', 'Resource ID', 'Resource Type', 'RFID', 'Reason'];
 		const csvData = [
 			headers,
 			...data.logs.map(log => [
 				dateFormatter.formatDateTimeShort(log.timestamp),
-				log.success ? 'Success' : 'Failed',
+				log.outcome,
 				log.user_name || 'Unknown',
 				log.user_email || '',
 				log.resource_name,
 				log.resource_id,
 				log.resource_type,
 				log.rfid,
-				getReasonText(log.reason)
+				log.reason
 			])
 		];
 		
-		const csv = csvData.map(row => 
-			row.map(cell => `"${String(cell || '').replace(/"/g, '""')}"`).join(',')
-		).join('\n');
-		
-		const blob = new Blob([csv], { type: 'text/csv' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `access-logs-${new Date().toISOString().split('T')[0]}.csv`;
-		a.click();
-		URL.revokeObjectURL(url);
+		downloadCsv(`access-logs-page-${data.number}.csv`, csvData);
+
 	}
 </script>
 
@@ -94,11 +69,11 @@
 	<div class="border-4 border-dashed border-gray-200 rounded-lg p-4 sm:p-8">
 		<PageHeader 
 			title="Access Logs" 
-			description="View and filter access activity across all resources"
+			description="{data.counts.granted} granted · {data.counts.denied} denied · Session endings are excluded from totals · {data.timezone}"
 		>
 			<div slot="actions" class="flex space-x-2">
 				<Button variant="secondary" on:click={exportLogs}>
-					Export CSV
+					Export page CSV
 				</Button>
 			</div>
 		</PageHeader>
@@ -116,7 +91,7 @@
 					>
 						<option value="">All Resources</option>
 						{#each data.resources as resource}
-							<option value={resource.id}>{resource.name} ({resource.type})</option>
+							<option value={String(resource.id)}>{resource.name} ({resource.type})</option>
 						{/each}
 					</select>
 				</div>
@@ -130,7 +105,7 @@
 					>
 						<option value="">All Users</option>
 						{#each data.users as user}
-							<option value={user.id}>{user.name}</option>
+							<option value={String(user.id)}>{user.name}</option>
 						{/each}
 					</select>
 				</div>
@@ -190,7 +165,7 @@
 							<li class="px-4 py-4">
 								<div class="space-y-2">
 									<div class="flex items-center justify-between">
-										<StatusBadge success={log.success} />
+										<StatusBadge success={log.success} text={log.outcome} />
 										<span class="text-xs text-gray-500">
 											{dateFormatter.formatDateTimeShort(log.timestamp)}
 										</span>
@@ -202,7 +177,7 @@
 										<div class="text-gray-500 mt-1">
 											<div class="break-all">RFID: {log.rfid}</div>
 											<div>Resource: {log.resource_id}</div>
-											<div>Reason: {getReasonText(log.reason)}</div>
+											<div>Reason: {log.reason}</div>
 										</div>
 									</div>
 								</div>
@@ -243,7 +218,7 @@
 										{dateFormatter.formatDateTimeShort(log.timestamp)}
 									</td>
 									<td class="px-6 py-4 whitespace-nowrap">
-										<StatusBadge success={log.success} />
+										<StatusBadge success={log.success} text={log.outcome} />
 									</td>
 									<td class="px-6 py-4 whitespace-nowrap">
 										<div class="text-sm font-medium text-gray-900">
@@ -265,7 +240,7 @@
 										{log.rfid}
 									</td>
 									<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-										{getReasonText(log.reason)}
+										{log.reason}
 									</td>
 								</tr>
 							{/each}
@@ -273,19 +248,11 @@
 					</table>
 				</div>
 				
-				{#if data.logs.length === limitFilter}
-					<div class="bg-yellow-50 px-4 sm:px-6 py-3 border-t border-gray-200">
-						<div class="text-sm text-yellow-700">
-							Showing {data.logs.length} records (limit reached). Use filters to narrow results or increase the limit.
-						</div>
-					</div>
-				{:else}
-					<div class="bg-gray-50 px-4 sm:px-6 py-3 border-t border-gray-200">
-						<div class="text-sm text-gray-600">
-							Showing {data.logs.length} records
-						</div>
-					</div>
-				{/if}
+				<div class="flex items-center justify-between bg-gray-50 border-t px-5 py-3 text-sm">
+					{#if data.previous}<a class="text-blue-700" href={data.previous}>← Newer</a>{:else}<span></span>{/if}
+					Page {data.number}
+					{#if data.next}<a class="text-blue-700" href={data.next}>Older →</a>{:else}<span></span>{/if}
+				</div>
 			{:else}
 				<div class="px-4 sm:px-6 py-12 text-center">
 					<svg class="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">

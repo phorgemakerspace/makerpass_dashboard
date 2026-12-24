@@ -12,7 +12,9 @@
 export function formatDateTime(timestamp, timezone = 'America/New_York', options = {}) {
 	if (!timestamp) return '';
 	
-	const date = new Date(timestamp);
+	// SQLite CURRENT_TIMESTAMP is UTC, even without a trailing Z.
+	const date = new Date(typeof timestamp === 'string' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(timestamp)
+		? timestamp.replace(' ', 'T') + 'Z' : timestamp);
 	
 	const defaultOptions = {
 		year: 'numeric',

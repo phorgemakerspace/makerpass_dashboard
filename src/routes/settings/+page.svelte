@@ -1,27 +1,15 @@
 <script>
-	import { enhance } from '$app/forms';
+	import { deserialize, enhance } from '$app/forms';
+	import { page } from '$app/stores';
+	import { replaceState } from '$app/navigation';
 	import { browser } from '$app/environment';
+	import ThemeSettings from '$lib/components/ThemeSettings.svelte';
 	import TabNavigation from '$lib/components/TabNavigation.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import Button from '$lib/components/Button.svelte';
 	
 	export let data;
 	export let form;
-
-	let primaryColor = data.primaryColor;
-	let navigationColor = data.navigationColor;
-	let linkColor = data.linkColor;
-	let logoColor = data.logoColor;
-	let logoFontColor = data.logoFontColor;
-
-	// Sync with server data when it changes (after form submissions)
-	$: {
-		primaryColor = data.primaryColor;
-		navigationColor = data.navigationColor;
-		linkColor = data.linkColor;
-		logoColor = data.logoColor;
-		logoFontColor = data.logoFontColor;
-	}
 
 	function copyApiKey() {
 		navigator.clipboard.writeText(data.apiKey).then(() => {
@@ -49,60 +37,8 @@
 		}
 	}
 
-	// Apply color themes dynamically
-	function applyColorThemes() {
-		if (browser && primaryColor && navigationColor && linkColor && logoColor && logoFontColor) {
-			document.documentElement.style.setProperty('--primary-color', primaryColor);
-			document.documentElement.style.setProperty('--navigation-color', navigationColor);
-			document.documentElement.style.setProperty('--link-color', linkColor);
-			document.documentElement.style.setProperty('--logo-color', logoColor);
-			document.documentElement.style.setProperty('--logo-font-color', logoFontColor);
-		}
-	}
-
-	// Apply colors when component mounts and when colors change
-	$: if (browser && primaryColor && navigationColor && linkColor && logoColor && logoFontColor) {
-		applyColorThemes();
-	}
-
-	// Handle color input for live preview
-	function handlePrimaryColorInput(event) {
-		primaryColor = event.target.value;
-		if (primaryColor) {
-			applyColorThemes();
-		}
-	}
-
-	function handleNavigationColorInput(event) {
-		navigationColor = event.target.value;
-		if (navigationColor) {
-			applyColorThemes();
-		}
-	}
-
-	function handleLinkColorInput(event) {
-		linkColor = event.target.value;
-		if (linkColor) {
-			applyColorThemes();
-		}
-	}
-
-	function handleLogoColorInput(event) {
-		logoColor = event.target.value;
-		if (logoColor) {
-			applyColorThemes();
-		}
-	}
-
-	function handleLogoFontColorInput(event) {
-		logoFontColor = event.target.value;
-		if (logoFontColor) {
-			applyColorThemes();
-		}
-	}
-
 	// Tab management
-	let activeTab = 'api';
+	let activeTab = $page.url.searchParams.get('tab') || 'api';
 	
 	$: tabs = [
 		{ 
@@ -142,8 +78,13 @@
 		}
 	];
 	
+	$: if (!tabs.some(tab => tab.id === activeTab)) activeTab = 'api';
+
 	function handleTabChange(event) {
 		activeTab = event.detail.activeTab;
+		const url = new URL($page.url);
+		url.searchParams.set('tab', activeTab);
+		replaceState(url, $page.state);
 	}
 
 	// Maintenance threshold slider
@@ -170,23 +111,21 @@
 	async function startStripeSync() {
 		showSyncModal = true;
 		syncInProgress = true;
-		syncMessage = 'Syncing users from Stripe... This may take a few minutes for large accounts.';
+		syncMessage = 'Syncing members from Stripe... This may take a few minutes for large accounts.';
 		syncStats = null;
 		syncError = '';
 		const fd = new FormData();
 		fd.append('admin_id', data.adminId);
 		try {
-			const res = await fetch('?/syncStripeUsers', { method: 'POST', body: fd });
-			const out = await res.json().catch(() => ({}));
+			const res = await fetch('?/syncStripeUsers', { method: 'POST', headers: { accept: 'application/json' }, body: fd });
+			const out = deserialize(await res.text());
 			const payload = out?.data ?? out;
-			if (!res.ok) {
+			if (out.type !== 'success') {
 				syncError = payload?.error || 'Failed to sync users from Stripe';
 				syncMessage = 'Sync failed';
 			} else {
 				syncStats = payload?.stats || null;
-				syncMessage = payload?.message || (syncStats
-					? `Sync complete. Processed ${syncStats.processed}, created ${syncStats.created}, updated ${syncStats.updated}, disabled ${syncStats.disabled}.`
-					: 'Sync complete');
+				syncMessage = payload.message;
 			}
 		} catch (e) {
 			syncError = 'Network error during sync';
@@ -199,11 +138,6 @@
 
 <svelte:head>
 	<title>Settings - MakerPass Dashboard</title>
-	<style>
-		:root {
-			--primary-color: {data.primaryColor};
-		}
-	</style>
 </svelte:head>
 
 <div class="px-4 py-6 sm:px-0">
@@ -211,6 +145,7 @@
 		<div class="mb-6 sm:mb-8">
 			<h1 class="text-2xl sm:text-3xl font-bold text-gray-900">Settings</h1>
 			<p class="text-gray-600 mt-2 text-sm sm:text-base">Configure your MakerPass dashboard settings</p>
+			<a class="textlink" href="/onboarding">Waivers &amp; welcome emails →</a>
 		</div>
 
 		{#if form?.error}
@@ -257,7 +192,7 @@
 			</div>
 
 			<!-- Tab Content -->
-			<div class="flex-1">
+			<div class="flex-1 min-w-0">
 				<!-- API Configuration Section -->
 				{#if activeTab === 'api'}
 					<div class="bg-white p-4 sm:p-6 rounded-lg shadow">
@@ -296,259 +231,8 @@
 					</div>
 				{/if}
 
-				<!-- Theme Configuration Section -->
 				{#if activeTab === 'theme'}
-					<div class="bg-white p-4 sm:p-6 rounded-lg shadow">
-						<h2 class="text-lg font-medium text-gray-900 mb-4">Theme Configuration</h2>
-						
-						<!-- Button/Primary Color -->
-						<form method="POST" action="?/updatePrimaryColor" use:enhance class="mb-4 sm:mb-6">
-							<input type="hidden" name="admin_id" value={data.adminId} />
-							<div class="space-y-4">
-								<div>
-									<label for="primary_color" class="block text-sm font-medium text-gray-700 mb-2">Button Color</label>
-									<div class="flex flex-col sm:flex-row sm:items-center space-y-2 sm:space-y-0 sm:space-x-4">
-										<div class="flex items-center space-x-2">
-											<input
-												type="color"
-												id="primary_color_picker"
-												bind:value={primaryColor}
-												on:input={handlePrimaryColorInput}
-												class="w-12 h-10 border border-gray-300 rounded-md cursor-pointer"
-											/>
-											<input
-												type="text"
-												id="primary_color"
-												name="primary_color"
-												bind:value={primaryColor}
-												on:input={handlePrimaryColorInput}
-												placeholder="#d25a2c"
-												class="px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-2 focus:ring-opacity-50 text-sm font-mono w-24"
-											/>
-										</div>
-										<button
-											type="submit"
-											class="btn-primary px-4 py-2 text-sm font-medium text-white rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 w-full sm:w-auto"
-										>
-											Save Color
-										</button>
-									</div>
-									<p class="mt-2 text-sm text-gray-500">
-										This color will be used for buttons and form controls throughout the dashboard.
-									</p>
-								</div>
-							</div>
-						</form>
-
-						<!-- Navigation Color -->
-						<form method="POST" action="?/updateNavigationColor" use:enhance class="mb-4 sm:mb-6">
-							<input type="hidden" name="admin_id" value={data.adminId} />
-							<div class="space-y-4">
-								<div>
-									<label for="navigation_color" class="block text-sm font-medium text-gray-700 mb-2">Navigation Background Color</label>
-									<div class="flex flex-col sm:flex-row sm:items-center space-y-2 sm:space-y-0 sm:space-x-4">
-										<div class="flex items-center space-x-2">
-											<input
-												type="color"
-												id="navigation_color_picker"
-												bind:value={navigationColor}
-												on:input={handleNavigationColorInput}
-												class="w-12 h-10 border border-gray-300 rounded-md cursor-pointer"
-											/>
-											<input
-												type="text"
-												id="navigation_color"
-												name="navigation_color"
-												bind:value={navigationColor}
-												on:input={handleNavigationColorInput}
-												placeholder="#2d2d2d"
-												class="px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-2 focus:ring-opacity-50 text-sm font-mono w-24"
-											/>
-										</div>
-										<button
-											type="submit"
-											class="btn-primary px-4 py-2 text-sm font-medium text-white rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 w-full sm:w-auto"
-										>
-											Save Color
-										</button>
-									</div>
-									<p class="mt-2 text-sm text-gray-500">
-										This color will be used for the top navigation bar background.
-									</p>
-								</div>
-							</div>
-						</form>
-
-						<!-- Link Color -->
-						<form method="POST" action="?/updateLinkColor" use:enhance class="mb-4 sm:mb-6">
-							<input type="hidden" name="admin_id" value={data.adminId} />
-							<div class="space-y-4">
-								<div>
-									<label for="link_color" class="block text-sm font-medium text-gray-700 mb-2">Link & Active Navigation Color</label>
-									<div class="flex flex-col sm:flex-row sm:items-center space-y-2 sm:space-y-0 sm:space-x-4">
-										<div class="flex items-center space-x-2">
-											<input
-												type="color"
-												id="link_color_picker"
-												bind:value={linkColor}
-												on:input={handleLinkColorInput}
-												class="w-12 h-10 border border-gray-300 rounded-md cursor-pointer"
-											/>
-											<input
-												type="text"
-												id="link_color"
-												name="link_color"
-												bind:value={linkColor}
-												on:input={handleLinkColorInput}
-												placeholder="#ffffff"
-												class="px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-2 focus:ring-opacity-50 text-sm font-mono w-24"
-											/>
-										</div>
-										<button
-											type="submit"
-											class="btn-primary px-4 py-2 text-sm font-medium text-white rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 w-full sm:w-auto"
-										>
-											Save Color
-										</button>
-									</div>
-									<p class="mt-2 text-sm text-gray-500">
-										This color will be used for links and active navigation items.
-									</p>
-								</div>
-							</div>
-						</form>
-
-						<!-- Logo Color -->
-						<form method="POST" action="?/updateLogoColor" use:enhance class="mb-4 sm:mb-6">
-							<input type="hidden" name="admin_id" value={data.adminId} />
-							<div class="space-y-4">
-								<div>
-									<label for="logo_color" class="block text-sm font-medium text-gray-700 mb-2">Logo Card Color</label>
-									<div class="flex flex-col sm:flex-row sm:items-center space-y-2 sm:space-y-0 sm:space-x-4">
-										<div class="flex items-center space-x-2">
-											<input
-												type="color"
-												id="logo_color_picker"
-												bind:value={logoColor}
-												on:input={handleLogoColorInput}
-												class="w-12 h-10 border border-gray-300 rounded-md cursor-pointer"
-											/>
-											<input
-												type="text"
-												id="logo_color"
-												name="logo_color"
-												bind:value={logoColor}
-												on:input={handleLogoColorInput}
-												placeholder="#d25a2c"
-												class="px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-2 focus:ring-opacity-50 text-sm font-mono w-24"
-											/>
-										</div>
-										<button
-											type="submit"
-											class="btn-primary px-4 py-2 text-sm font-medium text-white rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 w-full sm:w-auto"
-										>
-											Save Color
-										</button>
-									</div>
-									<p class="mt-2 text-sm text-gray-500">
-										This color will be used for the ID card background in the MakerPass logo.
-									</p>
-								</div>
-							</div>
-						</form>
-						
-						<!-- Logo Font Color -->
-						<form method="POST" action="?/updateLogoFontColor" use:enhance class="mb-4 sm:mb-6">
-							<input type="hidden" name="admin_id" value={data.adminId} />
-							<div class="space-y-4">
-								<div>
-									<label for="logo_font_color" class="block text-sm font-medium text-gray-700 mb-2">Logo Font Color</label>
-									<div class="flex flex-col sm:flex-row sm:items-center space-y-2 sm:space-y-0 sm:space-x-4">
-										<div class="flex items-center space-x-2">
-											<input
-												type="color"
-												id="logo_font_color_picker"
-												bind:value={logoFontColor}
-												on:input={handleLogoFontColorInput}
-												class="w-12 h-10 border border-gray-300 rounded-md cursor-pointer"
-											/>
-											<input
-												type="text"
-												id="logo_font_color"
-												name="logo_font_color"
-												bind:value={logoFontColor}
-												on:input={handleLogoFontColorInput}
-												placeholder="#ffffff"
-												class="px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-2 focus:ring-opacity-50 text-sm font-mono w-24"
-											/>
-										</div>
-										<button
-											type="submit"
-											class="btn-primary px-4 py-2 text-sm font-medium text-white rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 w-full sm:w-auto"
-										>
-											Save Color
-										</button>
-									</div>
-									<p class="mt-2 text-sm text-gray-500">
-										This color will be used for the "MakerPass" text in the logo.
-									</p>
-								</div>
-							</div>
-						</form>
-								
-						<!-- Color Preview -->
-						<div class="mt-4 p-4 border border-gray-200 rounded-md bg-gray-50">
-							<h3 class="text-sm font-medium text-gray-700 mb-3">Live Preview</h3>
-							<div class="space-y-4">
-								<!-- Navigation Preview -->
-								<div class="p-3 rounded-md border-2 border-dashed border-gray-300 overflow-hidden" style="background-color: var(--navigation-color);">
-									<div class="text-sm font-medium text-gray-700 mb-2">Navigation Bar</div>
-									<div class="flex flex-wrap gap-2 sm:gap-4">
-										<span class="text-link text-sm">Dashboard</span>
-										<span class="text-sm text-gray-500">Resources</span>
-										<span class="text-sm text-gray-500">Users</span>
-									</div>
-								</div>
-								
-								<!-- Button Preview -->
-								<div class="space-y-2">
-									<div class="text-sm font-medium text-gray-700">Buttons</div>
-									<button
-										type="button"
-										class="btn-primary px-3 py-2 text-sm font-medium text-white rounded-md"
-									>
-										Primary Button
-									</button>
-								</div>
-								
-								<!-- Links Preview -->
-								<div class="space-y-2">
-									<div class="text-sm font-medium text-gray-700">Links & Active Items</div>
-									<div>
-										<span class="text-link text-sm font-medium hover:opacity-80 cursor-pointer">
-											Link Example
-										</span>
-									</div>
-								</div>
-								
-								<!-- Logo Preview -->
-								<div class="space-y-2">
-									<div class="text-sm font-medium text-gray-700">Logo</div>
-									<div class="overflow-x-auto">
-										<svg width="120" height="24" viewBox="0 0 250 48" xmlns="http://www.w3.org/2000/svg" class="border border-gray-200 rounded min-w-full sm:min-w-0">
-											<rect x="2" y="2" width="32" height="20" rx="4" ry="4" fill="var(--logo-color)"/>
-											<circle cx="12" cy="9" r="2.5" fill="white"/>
-											<path d="M8 15 C8 13.5, 9.75 12.5, 12 12.5 C14.25 12.5, 16 13.5, 16 15 L16 18 C16 18.5, 15.5 19, 15 19 L9 19 C8.5 19, 8 18.5, 8 18 Z" fill="white"/>
-											<rect x="19" y="8" width="11" height="1.5" rx="0.75" fill="white"/>
-											<rect x="19" y="11" width="11" height="1.5" rx="0.75" fill="white"/>
-											<rect x="19" y="14" width="8" height="1.5" rx="0.75" fill="white"/>
-											<text x="38" y="18" font-family="Arial, sans-serif" font-size="12" font-weight="bold" fill="var(--logo-font-color)">MakerPass</text>
-										</svg>
-									</div>
-								</div>
-							</div>
-						</div>
-					</div>
+					<ThemeSettings {data}/>
 				{/if}
 
 				<!-- Data Retention Section -->
@@ -771,41 +455,11 @@
 							<div class="border border-gray-200 rounded-lg p-4">
 								<h3 class="text-md font-medium text-gray-900 mb-2">Theme Colors</h3>
 								<p class="text-sm text-gray-600 mb-4">Reset all theme colors to the default MakerPass color scheme.</p>
-								<button
-									type="button"
-									on:click={() => {
-										if (confirm('Reset all colors to default theme?')) {
-											const forms = [
-												{ action: '?/updatePrimaryColor', name: 'primary_color', value: '#d25a2c' },
-												{ action: '?/updateNavigationColor', name: 'navigation_color', value: '#2d2d2d' },
-												{ action: '?/updateLinkColor', name: 'link_color', value: '#ffffff' },
-												{ action: '?/updateLogoColor', name: 'logo_color', value: '#d25a2c' },
-												{ action: '?/updateLogoFontColor', name: 'logo_font_color', value: '#ffffff' }
-											];
-											
-											forms.forEach(formData => {
-												const form = document.createElement('form');
-												form.method = 'POST';
-												form.action = formData.action;
-												const colorInput = document.createElement('input');
-												colorInput.type = 'hidden';
-												colorInput.name = formData.name;
-												colorInput.value = formData.value;
-												const adminInput = document.createElement('input');
-												adminInput.type = 'hidden';
-												adminInput.name = 'admin_id';
-												adminInput.value = data.adminId;
-												form.appendChild(colorInput);
-												form.appendChild(adminInput);
-												document.body.appendChild(form);
-												form.submit();
-											});
-										}
-									}}
-									class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-								>
-									Reset Theme Colors
-								</button>
+								<form method="POST" action="?/resetColors" use:enhance={({ cancel }) => {
+									if (!confirm('Reset all colors to the default theme? Your member logo will stay in place.')) cancel();
+								}}>
+									<button class="caution">Reset Theme Colors</button>
+								</form>
 							</div>
 
 							<!-- Reset Maintenance Settings -->
@@ -926,7 +580,7 @@
 						<h2 class="text-lg font-medium text-gray-900 mb-4">Stripe Integration</h2>
 						<p class="text-sm text-gray-600 mb-6">
 							Configure Stripe webhook integration to automatically manage user subscriptions and access.
-							When enabled, Stripe fields will appear in user profiles and new users can be created from subscription webhooks.
+							Sync imports new members and updates billing only. Link existing members with matching emails from their profiles.
 						</p>
 						
 						<form method="POST" action="?/updateStripeSettings" use:enhance>
@@ -959,7 +613,7 @@
 										<input
 											type="text"
 											id="webhook_url"
-											value="{window.location.origin}/webhooks/stripe"
+											value="{browser ? window.location.origin : ''}/webhooks/stripe"
 											readonly
 											class="flex-1 px-3 py-2 border border-gray-300 rounded-md shadow-sm bg-gray-50 text-sm text-gray-600"
 										/>
@@ -972,7 +626,7 @@
 										</button>
 									</div>
 									<p class="mt-1 text-sm text-gray-500">
-										Add this URL to your Stripe webhook endpoints. Listen for: customer.*, customer.subscription.*, invoice.payment_succeeded, invoice.payment_failed
+										Add this URL to your Stripe webhook endpoints. Select customer.deleted, customer.subscription.*, invoice.paid, invoice.payment_failed, checkout.session.completed, checkout.session.expired and charge.refunded.
 									</p>
 								</div>
 
@@ -985,9 +639,9 @@
 										type="password"
 										id="stripe_webhook_secret"
 										name="stripe_webhook_secret"
-										value={data.stripe_webhook_secret}
+										autocomplete="new-password"
 										class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-										placeholder="whsec_..."
+										placeholder={data.has_stripe_webhook_secret ? 'Saved · leave blank to keep' : 'whsec_...'}
 									/>
 									<p class="mt-1 text-sm text-gray-500">
 										Get this from your Stripe webhook endpoint settings
@@ -1017,9 +671,9 @@
 											type="password"
 											id="stripe_secret_key"
 											name="stripe_secret_key"
-											value={data.stripe_secret_key}
+											autocomplete="new-password"
 											class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-											placeholder="sk_..."
+											placeholder={data.has_stripe_secret_key ? 'Saved · leave blank to keep' : 'sk_...'}
 										/>
 									</div>
 								</div>
@@ -1056,7 +710,7 @@
 										title="Import and update users from Stripe subscriptions"
 										on:click={startStripeSync}
 									>
-										Sync Users
+										Sync Members
 									</Button>
 								</div>
 							</div>
@@ -1067,8 +721,8 @@
 		</div>
 	</div>
 
-	<!-- Sync Users Progress Modal -->
-	<Modal isOpen={showSyncModal} title="Sync Users from Stripe" size="large" on:close={() => { if (!syncInProgress) showSyncModal = false; }}>
+	<!-- Sync Members Progress Modal -->
+	<Modal isOpen={showSyncModal} title="Sync Members from Stripe" size="large" on:close={() => { if (!syncInProgress) showSyncModal = false; }}>
 		<div class="space-y-4">
 			{#if syncInProgress}
 				<div class="flex items-center space-x-3">
@@ -1091,7 +745,17 @@
 							<li>Processed: {syncStats.processed}</li>
 							<li>Created: {syncStats.created}</li>
 							<li>Updated: {syncStats.updated}</li>
-							<li>Disabled: {syncStats.disabled}</li>
+							<li>Unchanged: {syncStats.unchanged}</li>
+							<li>Skipped: {syncStats.skipped}</li>
+							<li>Conflicts: {syncStats.conflicts}</li>
+							{#if syncStats.conflicts}
+								<li>Review these customers in Members before linking.
+									<ul class="mt-2 max-h-40 overflow-auto">
+										{#each syncStats.review as item}
+											<li class="break-all">{item.email} · <code>{item.id}</code></li>
+										{/each}
+									</ul></li>
+							{/if}
 						</ul>
 					{/if}
 				{/if}
@@ -1100,7 +764,7 @@
 
 		<div slot="footer" class="flex justify-end space-x-3">
 			<Button variant="secondary" on:click={() => { if (!syncInProgress) showSyncModal = false; }} disabled={syncInProgress}>Close</Button>
-			<Button variant="primary" on:click={() => window.location.href = '/users'} disabled={syncInProgress}>View Users</Button>
+			<Button variant="primary" on:click={() => window.location.href = '/users'} disabled={syncInProgress}>View Members</Button>
 		</div>
 	</Modal>
 </div>

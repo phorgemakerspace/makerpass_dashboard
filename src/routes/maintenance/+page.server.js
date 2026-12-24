@@ -21,6 +21,8 @@ export async function load() {
 			const status = maintenanceStatus.find(s => s.interval_id === interval.id);
 			return {
 				...interval,
+				isWarning: status?.isWarning || false,
+				remainingMinutes: status?.remainingMinutes,
 				progress: status?.progress || 0,
 				isOverdue: status?.isOverdue || false,
 				nextDue: status?.nextDue || null

@@ -1,121 +1,52 @@
 <script>
+	import TrainingRecord from '$lib/components/TrainingRecord.svelte';
+	import MemberOnboarding from '$lib/components/MemberOnboarding.svelte';
 	import { enhance } from '$app/forms';
-	import { goto } from '$app/navigation';
+	import { accessLabel, hasCard } from '$lib/membership.js';
+	import { formatDateTimeShort } from '$lib/utils/datetime.js';
+	import MemberBilling from '$lib/components/MemberBilling.svelte';
 	import Breadcrumb from '$lib/components/Breadcrumb.svelte';
 	
 	export let data;
 	export let form;
 
 	let editMode = false;
-	let showDeleteConfirm = false;
 
-	// Form field values
-	let formValues = {
-		name: '',
-		email: '',
-		rfid: '',
-		enabled: 'true',
-		address: ''
-	};
-
-	// Initialize form values from data
-	$: if (data.user) {
-		formValues = {
-			name: data.user.name,
-			email: data.user.email,
-			rfid: data.user.rfid,
-			enabled: data.user.enabled ? 'true' : 'false',
-			address: data.user.address || ''
+	function fields(member) {
+		return {
+			name: member.name, email: member.email, rfid: hasCard(member) ? member.rfid : '',
+			enabled: member.enabled ? 'true' : 'false', address: member.address || ''
 		};
 	}
 
-	// Exit edit mode on successful submission
-	$: if (form?.success) {
-		editMode = false;
-	}
+	$: formValues = fields(data.user);
+	$: if (form?.success) editMode = false;
 
 	function toggleEditMode() {
+		formValues = fields(data.user);
 		editMode = !editMode;
-		// Reset form values when entering edit mode
-		if (editMode && data.user) {
-			formValues = {
-				name: data.user.name,
-				email: data.user.email,
-				rfid: data.user.rfid,
-				enabled: data.user.enabled ? 'true' : 'false',
-				address: data.user.address || ''
-			};
-		}
-	}
-
-	function formatRfid(rfid) {
-		return rfid.toUpperCase();
 	}
 
 	function formatDate(dateString) {
-		if (!dateString) return 'Never';
-		return new Date(dateString).toLocaleString();
-	}
-
-	function formatDateShort(dateString) {
-		if (!dateString) return 'Not set';
-		return new Date(dateString).toLocaleDateString();
-	}
-
-	function getStatusBadge(enabled) {
-		return enabled 
-			? { class: 'bg-green-100 text-green-800', text: 'Active' }
-			: { class: 'bg-red-100 text-red-800', text: 'Disabled' };
-	}
-
-	function getSubscriptionBadge(type) {
-		if (!type) return { class: 'bg-gray-100 text-gray-800', text: 'No Subscription' };
-		
-		// Common subscription type mappings (case insensitive)
-		const typeNormalized = type.toLowerCase();
-		const badges = {
-			'basic': { class: 'bg-blue-100 text-blue-800', text: 'Basic' },
-			'premium': { class: 'bg-purple-100 text-purple-800', text: 'Premium' },
-			'pro': { class: 'bg-indigo-100 text-indigo-800', text: 'Pro' },
-			'starter': { class: 'bg-green-100 text-green-800', text: 'Starter' },
-			'monthly': { class: 'bg-blue-100 text-blue-800', text: 'Monthly' },
-			'yearly': { class: 'bg-purple-100 text-purple-800', text: 'Yearly' },
-			'annual': { class: 'bg-purple-100 text-purple-800', text: 'Annual' },
-		};
-		
-		// Return predefined badge or create a generic one for Stripe subscription names
-		return badges[typeNormalized] || { 
-			class: 'bg-orange-100 text-orange-800', 
-			text: type.charAt(0).toUpperCase() + type.slice(1) 
-		};
-	}
-
-	function confirmDelete() {
-		showDeleteConfirm = true;
-	}
-
-	function cancelDelete() {
-		showDeleteConfirm = false;
+		return formatDateTimeShort(dateString, data.timezone) || '—';
 	}
 
 	// Check if user has specific permission
 	function hasPermission(resourceId) {
 		return data.user.permissions.some(p => p.id === resourceId);
 	}
-
-	$: isStripeEnabled = data.settings?.stripe_enabled === 'true';
 </script>
 
 <svelte:head>
-	<title>{data.user.name} - Users - MakerPass Dashboard</title>
+	<title>{data.user.name} - Members - MakerPass Dashboard</title>
 </svelte:head>
 
 <div class="px-4 py-6 sm:px-0">
-	<div class="border-4 border-dashed border-gray-200 rounded-lg p-4 sm:p-8">
+	<div class="py-2">
 		<!-- Header with breadcrumb -->
 		<div class="mb-6">
 			<Breadcrumb items={[
-				{ href: '/users', label: 'Users' },
+				{ href: '/users', label: 'Members' },
 				{ label: data.user.name }
 			]} />
 
@@ -125,17 +56,12 @@
 					<p class="text-gray-600 mt-1">{data.user.email}</p>
 				</div>
 				<div class="flex items-center space-x-3">
-					{#if true}
-						{@const status = getStatusBadge(data.user.enabled)}
-						<span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium {status.class}">
-							{status.text}
-						</span>
-					{/if}
+					<span class="px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">{accessLabel(data.user)}</span>
 					<button
 						on:click={toggleEditMode}
 						class="btn-primary px-4 py-2 text-sm font-medium text-white rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2"
 					>
-						{editMode ? 'Cancel Edit' : 'Edit User'}
+						{editMode ? 'Cancel Edit' : 'Edit member'}
 					</button>
 				</div>
 			</div>
@@ -149,6 +75,7 @@
 			</div>
 		{/if}
 
+		{#if form?.message && !form?.success}<p class="notice mb-4">{form.message}</p>{/if}
 		{#if form?.success}
 			<div class="mb-6 rounded-md bg-green-50 p-4">
 				<div class="text-sm text-green-700">
@@ -160,10 +87,10 @@
 		<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
 			<!-- Main Info -->
 			<div class="lg:col-span-2 space-y-6">
-				<!-- Basic Information -->
+				<!-- Member details -->
 				<div class="bg-white rounded-lg shadow-sm border border-gray-200">
 					<div class="px-6 py-4 border-b border-gray-200">
-						<h2 class="text-lg font-semibold text-gray-900">Basic Information</h2>
+						<h2 class="text-lg font-semibold text-gray-900">Member details</h2>
 					</div>
 					<div class="p-6">
 						{#if editMode}
@@ -195,27 +122,26 @@
 
 								<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
 									<div>
-										<label for="rfid" class="block text-sm font-medium text-gray-700 mb-2">RFID (8 hex characters)</label>
+										<label for="rfid" class="block text-sm font-medium text-gray-700 mb-2">RFID (leave blank to unassign)</label>
 										<input
 											type="text"
 											id="rfid"
 											name="rfid"
 											bind:value={formValues.rfid}
-											required
 											maxlength="8"
 											class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
 										/>
 									</div>
 									<div>
-										<label for="enabled" class="block text-sm font-medium text-gray-700 mb-2">Status</label>
+										<label for="enabled" class="block text-sm font-medium text-gray-700 mb-2">Local access</label>
 										<select
 											id="enabled"
 											name="enabled"
 											bind:value={formValues.enabled}
 											class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
 										>
-											<option value="true">Active</option>
-											<option value="false">Disabled</option>
+											<option value="true">Enabled</option>
+											<option value="false">On hold</option>
 										</select>
 									</div>
 								</div>
@@ -286,18 +212,13 @@
 								<div>
 									<dt class="text-sm font-medium text-gray-500">RFID</dt>
 									<dd class="text-sm text-gray-900 mt-1 font-mono bg-gray-50 px-2 py-1 rounded">
-										{formatRfid(data.user.rfid)}
+										{hasCard(data.user) ? data.user.rfid : 'Unassigned'}
 									</dd>
 								</div>
 								<div>
 									<dt class="text-sm font-medium text-gray-500">Status</dt>
 									<dd class="mt-1">
-										{#if true}
-											{@const status = getStatusBadge(data.user.enabled)}
-											<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium {status.class}">
-												{status.text}
-											</span>
-										{/if}
+										<span class="px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">{accessLabel(data.user)}</span>
 									</dd>
 								</div>
 								{#if data.user.address}
@@ -319,79 +240,38 @@
 					</div>
 				</div>
 
-				<!-- Stripe Information (if enabled) -->
-				{#if isStripeEnabled}
-					<div class="bg-white rounded-lg shadow-sm border border-gray-200">
-						<div class="px-6 py-4 border-b border-gray-200">
-							<div class="flex items-center justify-between">
-								<h2 class="text-lg font-semibold text-gray-900">Stripe Subscription</h2>
-								<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-									Managed by Stripe
-								</span>
-							</div>
-						</div>
-						<div class="p-6">
-							{#if data.user.customer_id}
-								<!-- Show Stripe fields only when user is connected -->
-								<div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
-									<div>
-										<dt class="text-sm font-medium text-gray-500">Stripe Customer ID</dt>
-										<dd class="text-sm text-gray-900 mt-1">
-											<span class="font-mono text-sm bg-gray-50 px-2 py-1 rounded">{data.user.customer_id}</span>
-										</dd>
-									</div>
-									<div>
-										<dt class="text-sm font-medium text-gray-500">Subscription Status</dt>
-										<dd class="mt-1">
-											{#if data.user.subscription_type}
-												{@const subscription = getSubscriptionBadge(data.user.subscription_type)}
-												<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium {subscription.class}">
-													{subscription.text}
-												</span>
-											{:else}
-												<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
-													No Subscription
-												</span>
-											{/if}
-										</dd>
-									</div>
-									{#if data.user.subscription_expires}
-										<div>
-											<dt class="text-sm font-medium text-gray-500">Subscription Expires</dt>
-											<dd class="text-sm text-gray-900 mt-1">{formatDateShort(data.user.subscription_expires)}</dd>
-										</div>
-									{/if}
-									<div>
-										<dt class="text-sm font-medium text-gray-500">Last Updated</dt>
-										<dd class="text-sm text-gray-900 mt-1">{formatDate(data.user.updated_at)}</dd>
-									</div>
-								</div>
-							{:else}
-								<!-- Show only the "not connected" message when no Stripe connection -->
-								<div class="p-4 bg-yellow-50 border border-yellow-200 rounded-md">
-									<div class="flex">
-										<div class="flex-shrink-0">
-											<svg class="h-5 w-5 text-yellow-400" fill="currentColor" viewBox="0 0 20 20">
-												<path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
-											</svg>
-										</div>
-										<div class="ml-3">
-											<h3 class="text-sm font-medium text-yellow-800">Not Connected to Stripe</h3>
-											<div class="mt-2 text-sm text-yellow-700">
-												<p>This user is not connected to a Stripe customer. Subscription information will appear here automatically when they subscribe through Stripe.</p>
-											</div>
-										</div>
-									</div>
-								</div>
-							{/if}
-						</div>
-					</div>
+				{#if !editMode}
+					{#key data.user.id}
+						<MemberBilling member={data.user} billing={data.billing} enabled={data.stripeEnabled} timezone={data.timezone} live={data.live} />
+					{/key}
 				{/if}
+
+				{#if data.machineTraining.length}
+					<section class="panel stack">
+						<h2 class="subheading">Machine training</h2>
+						{#each data.machineTraining as record (record.requirement_id)}
+							<div class="border-t pt-3 stack">
+								<a href="/resources/{record.machine_key}" class="textlink">{record.machine}</a>
+								<TrainingRecord {record} member={data.user} />
+							</div>
+						{/each}
+					</section>
+				{/if}
+				<MemberOnboarding {data} {form}/>
+				<section class="panel stack">
+					<h2 class="subheading">Events &amp; classes</h2>
+					{#each data.registrations as ticket}
+						<a class="row border-t pt-3" href="/events/{ticket.event_id}">
+							<div><strong>{ticket.title}</strong><p class="muted">{ticket.kind} · {formatDate(ticket.starts_at)}</p></div>
+							<span class="tag" class:good={ticket.checked_in_at}>{ticket.checked_in_at ? 'Attended' : ticket.status}</span>
+						</a>
+					{:else}<p class="muted">No event registrations yet.</p>{/each}
+				</section>
 
 				<!-- Resource Access (View Only) -->
 				<div class="bg-white rounded-lg shadow-sm border border-gray-200">
 					<div class="px-6 py-4 border-b border-gray-200">
-						<h2 class="text-lg font-semibold text-gray-900">Current Resource Access</h2>
+						<h2 class="text-lg font-semibold text-gray-900">Assigned resources</h2>
 					</div>
 					<div class="p-6">
 						<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -407,6 +287,9 @@
 									<div class="min-w-0 flex-1">
 										<div class="text-sm font-medium text-gray-900">{permission.name}</div>
 										<div class="text-xs text-gray-500">{permission.type}</div>
+										{#if data.machineTraining.some(t => t.resource_id === permission.id && !t.trained)}
+											<p class="text-xs text-amber-800">Training required</p>
+										{/if}
 									</div>
 								</div>
 							{:else}
@@ -427,10 +310,21 @@
 
 			<!-- Sidebar -->
 			<div class="space-y-6">
-				<!-- Recent Activity -->
+				<section class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+					<h2 class="font-semibold text-gray-900 mb-4">Member history</h2>
+					{#each data.history as event}
+						<div class="text-sm py-3 border-t border-gray-100">
+							<p class="font-medium">{event.action}</p>
+							<p class="text-gray-600 break-words">{event.details}</p>
+							<p class="text-xs text-gray-500 mt-1">{formatDate(event.created_at)}</p>
+						</div>
+					{:else}
+						<p class="text-sm text-gray-500">No changes recorded yet.</p>
+					{/each}
+				</section>
 				<div class="bg-white rounded-lg shadow-sm border border-gray-200">
 					<div class="px-6 py-4 border-b border-gray-200">
-						<h3 class="text-lg font-semibold text-gray-900">Recent Activity</h3>
+						<h3 class="text-lg font-semibold text-gray-900">Recent access</h3>
 					</div>
 					<div class="p-6">
 						{#if data.recentActivity.length > 0}
@@ -446,7 +340,7 @@
 										</div>
 										<div class="min-w-0 flex-1">
 											<div class="text-sm font-medium text-gray-900">{activity.resource_name}</div>
-											<div class="text-xs text-gray-500">{activity.resource_type}</div>
+											<div class="text-xs text-gray-500">{activity.reason}</div>
 											<div class="text-xs text-gray-400">{formatDate(activity.timestamp)}</div>
 										</div>
 									</div>
@@ -465,63 +359,26 @@
 					</div>
 				</div>
 
-				<!-- Danger Zone -->
-				<div class="bg-white rounded-lg shadow-sm border border-red-200">
-					<div class="px-6 py-4 border-b border-red-200">
-						<h3 class="text-lg font-semibold text-red-900">Danger Zone</h3>
-					</div>
-					<div class="p-6">
-						<div class="text-sm text-gray-600 mb-4">
-							Permanently delete this user and all associated data. This action cannot be undone.
-						</div>
-						<button
-							on:click={confirmDelete}
-							class="w-full bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-md text-sm font-medium"
-						>
-							Delete User
-						</button>
-					</div>
-				</div>
+				<section class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+					<h3 class="font-semibold text-gray-900">Member record</h3>
+					{#if !data.user.archived_at}
+						<form method="POST" action="?/invite" use:enhance class="mt-3 pb-4 border-b">
+							<button class="secondary">Create sign-in code</button>
+							{#if form?.invite}
+								<p class="muted mt-2">Share only with {form.invite.email} via their verified inbox.</p>
+								<textarea class="input" rows="4" readonly value={form.invite.message}></textarea>
+							{/if}
+						</form>
+					{/if}
+					<p class="text-sm text-gray-600 my-3">
+						Archiving blocks access and keeps this member’s history. Stripe billing continues until canceled separately.
+					</p>
+					<form method="POST" action="?/archive" use:enhance>
+						<input type="hidden" name="archive" value={data.user.archived_at ? 'no' : 'yes'} />
+						<button class="text-sm font-medium text-blue-700 hover:underline">{data.user.archived_at ? 'Restore member' : 'Archive member'}</button>
+					</form>
+				</section>
 			</div>
 		</div>
 	</div>
 </div>
-
-<!-- Delete Confirmation Modal -->
-{#if showDeleteConfirm}
-	<!-- svelte-ignore a11y-click-events-have-key-events -->
-	<!-- svelte-ignore a11y-no-static-element-interactions -->
-	<div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50" on:click={cancelDelete}>
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
-		<div class="relative top-20 mx-auto p-6 border w-96 shadow-lg rounded-md bg-white" on:click|stopPropagation>
-			<div class="text-center">
-				<div class="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-red-100 mb-4">
-					<svg class="h-6 w-6 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.962-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-					</svg>
-				</div>
-				<h3 class="text-lg font-medium text-gray-900 mb-2">Delete User</h3>
-				<p class="text-sm text-gray-500 mb-6">
-					Are you sure you want to delete <strong>{data.user.name}</strong>? This action cannot be undone and will permanently remove all user data and access logs.
-				</p>
-				<div class="flex justify-center space-x-3">
-					<button
-						on:click={cancelDelete}
-						class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 rounded-md hover:bg-gray-300"
-					>
-						Cancel
-					</button>
-					<form method="POST" action="?/deleteUser" use:enhance class="inline">
-						<button
-							type="submit"
-							class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700"
-						>
-							Delete User
-						</button>
-					</form>
-				</div>
-			</div>
-		</div>
-	</div>
-{/if}

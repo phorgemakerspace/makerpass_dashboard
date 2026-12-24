@@ -1,145 +1,45 @@
-import { fail } from '@sveltejs/kit';
-import { userDb, resourceDb, permissionDb, settingsDb, getDb } from '$lib/database.js';
+import { fail, redirect } from '@sveltejs/kit';
+import { getDb, resourceDb, adminDb } from '$lib/database.js';
+import { saveMember, logActivity } from '$lib/server/members.js';
 
-export async function load() {
-	const users = userDb.getAll();
-	const resources = resourceDb.getAll();
-	const stripeEnabled = settingsDb.get('stripe_enabled');
-	
-	// Get permissions for each user
-	const usersWithPermissions = users.map(user => ({
-		...user,
-		permissions: permissionDb.getUserPermissions(user.id)
-	}));
-
+export function load() {
 	return {
-		users: usersWithPermissions,
-		resources,
-		stripeEnabled: stripeEnabled === 'true'
+		timezone: adminDb.getTimezone(),
+		users: getDb().prepare(`
+			SELECT EXISTS(SELECT 1 FROM pending_waivers p WHERE p.member_id=u.id AND p.required=1) AS needs_waiver,
+				EXISTS(SELECT 1 FROM pending_waivers p WHERE p.member_id=u.id) AS unsigned,
+				u.id, u.name, u.email, u.rfid, u.enabled, u.archived_at, u.customer_id,
+				u.subscription_type, u.subscription_status, u.subscription_expires,
+				(u.subscription_status IN ('active','trialing') AND u.cancel_at_period_end=0 AND
+					datetime(u.subscription_expires) BETWEEN datetime('now') AND datetime('now','+30 days')) AS renewing, u.cancel_at_period_end, COUNT(ur.id) AS permissions
+			FROM users u LEFT JOIN user_resources ur ON ur.user_id = u.id
+			GROUP BY u.id ORDER BY u.name COLLATE NOCASE
+		`).all(),
+		resources: resourceDb.getAll()
 	};
 }
 
 export const actions = {
 	create: async ({ request }) => {
-		const data = await request.formData();
-		const name = data.get('name');
-		const rfid = data.get('rfid');
-		const email = data.get('email');
-		const resourcePermissions = data.getAll('resource_permissions');
-
-		if (!name || !rfid || !email) {
-			return fail(400, { error: 'Name, RFID, and email are required' });
-		}
-
-		// Validate RFID format (8 hex characters)
-		if (!/^[0-9A-Fa-f]{8}$/.test(rfid)) {
-			return fail(400, { error: 'RFID must be exactly 8 hexadecimal characters' });
-		}
-
-		try {
-			const result = userDb.create({
-				name,
-				rfid: rfid.toUpperCase(),
-				email
-			});
-			const userId = result.lastInsertRowid;
-			
-			// Add permissions
-			for (const resourceId of resourcePermissions) {
-				permissionDb.grant(userId, parseInt(resourceId));
-			}
-
-			return { success: true };
-		} catch (err) {
-			if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-				if (err.message.includes('rfid')) {
-					return fail(400, { error: 'RFID is already in use' });
-				} else if (err.message.includes('email')) {
-					return fail(400, { error: 'Email is already in use' });
-				}
-			}
-			console.error('Error creating user:', err);
-			return fail(500, { error: 'Failed to create user' });
-		}
+		const result = saveMember(await request.formData());
+		if (result.success) redirect(303, '/users/' + result.id);
+		return result;
 	},
-
 	update: async ({ request }) => {
 		const data = await request.formData();
-		const id = parseInt(data.get('id'));
-		const name = data.get('name');
-		const rfid = data.get('rfid');
-		const email = data.get('email');
-		const resourcePermissions = data.getAll('resource_permissions');
-
-		if (!name || !rfid || !email) {
-			return fail(400, { error: 'Name, RFID, and email are required' });
-		}
-
-		// Validate RFID format (8 hex characters)
-		if (!/^[0-9A-Fa-f]{8}$/.test(rfid)) {
-			return fail(400, { error: 'RFID must be exactly 8 hexadecimal characters' });
-		}
-
-		try {
-			// Update user
-			userDb.update(id, name, rfid.toUpperCase(), email);
-			
-			// Update permissions
-			const db = getDb();
-			// Clear existing permissions
-			db.prepare('DELETE FROM user_resources WHERE user_id = ?').run(id);
-			// Add new permissions
-			for (const resourceId of resourcePermissions) {
-				permissionDb.grant(id, parseInt(resourceId));
-			}
-
-			return { success: true };
-		} catch (err) {
-			if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-				if (err.message.includes('rfid')) {
-					return fail(400, { error: 'RFID is already in use' });
-				} else if (err.message.includes('email')) {
-					return fail(400, { error: 'Email is already in use' });
-				}
-			}
-			console.error('Error updating user:', err);
-			return fail(500, { error: 'Failed to update user' });
-		}
+		return saveMember(data, Number(data.get('id')));
 	},
-
 	toggleStatus: async ({ request }) => {
 		const data = await request.formData();
-		const id = parseInt(data.get('id'));
+		const id = Number(data.get('id'));
 		const enabled = data.get('enabled') === 'true';
-
-		try {
-			// Update user status
-			const db = getDb();
-			db.prepare('UPDATE users SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(enabled ? 1 : 0, id);
-			
+		const db = getDb();
+		return db.transaction(() => {
+			const result = db.prepare('UPDATE users SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND archived_at IS NULL')
+				.run(Number(enabled), id);
+			if (!result.changes) return fail(404, { error: 'Member unavailable.' });
+			logActivity(id, enabled ? 'Local hold removed' : 'Local access on hold', 'Stripe billing unchanged');
 			return { success: true };
-		} catch (err) {
-			console.error('Error toggling user status:', err);
-			return fail(500, { error: 'Failed to update user status' });
-		}
-	},
-
-	delete: async ({ request }) => {
-		const data = await request.formData();
-		const id = parseInt(data.get('id'));
-
-		try {
-			// Delete user permissions first
-			const db = getDb();
-			db.prepare('DELETE FROM user_resources WHERE user_id = ?').run(id);
-			
-			// Delete the user
-			userDb.delete(id);
-
-			return { success: true };
-		} catch (err) {
-			console.error('Error deleting user:', err);
-			return fail(500, { error: 'Failed to delete user' });
-		}
+		})();
 	}
 };

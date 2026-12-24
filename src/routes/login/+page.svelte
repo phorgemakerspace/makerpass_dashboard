@@ -107,6 +107,9 @@
 					</button>
 				</div>
 			</form>
+			<div class="mt-5 flex justify-between text-sm text-blue-700">
+				<a href="/community">Browse events</a><a href="/account">Member sign-in</a>
+			</div>
 		</div>
 	</div>
 </div>

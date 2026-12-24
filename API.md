@@ -41,7 +41,7 @@ The MakerPass system uses WebSocket connections for real-time communication with
 {
   "type": "rfid_scan",
   "device_id": "door-001",
-  "rfid_code": "RFID001"
+  "rfid_code": "A1B2C3D4"
 }
 ```
 
@@ -66,11 +66,14 @@ The MakerPass system uses WebSocket connections for real-time communication with
 - `"Resource is currently disabled"` - Resource has been disabled by admin
 - `"Unknown RFID card"` - RFID not found in user database
 - `"User account is currently disabled"` - User account has been disabled by admin
+- `"Membership subscription is inactive"` - Linked membership is on a billing hold
+- `"Required waiver incomplete"` - A current required waiver has no valid completion
+- `"Machine is in use by another user"` - The active operator keeps their session
 - `"Access not granted for this resource"` - User lacks permission for this resource
 
 #### Machine Sessions
 
-For machine resources, all access attempts use session-based tracking:
+RFID machines use session-based tracking over WebSocket. QR machines reject reader authentication.
 
 **Receive (Session Started):**
 ```json
@@ -226,7 +229,7 @@ Authenticated admins receive real-time notifications for:
 - Single log entry per access attempt
 
 #### Machines  
-- **All machines use session-based access control**
+- **RFID machines use session-based access control over WebSocket**
 - RFID scan either starts new session or ends current session
 - Session tracking for usage monitoring and maintenance
 - The `require_card_present` setting determines firmware behavior:
@@ -322,7 +325,7 @@ class MakerPassDevice {
     }
 
     connect() {
-        this.ws = new WebSocket('ws://localhost:8080');
+        this.ws = new WebSocket('ws://localhost:3000/ws');
         
         this.ws.on('open', () => {
             console.log('Connected to MakerPass server');
@@ -427,32 +430,30 @@ device.connect();
 
 // Simulate RFID scan
 setTimeout(() => {
-    device.scanRFID('RFID001');
+    device.scanRFID('A1B2C3D4');
 }, 2000);
 ```
 
 ### Testing with the Included Test Client
 
-The project includes a test client (`src/lib/test-device.js`) that demonstrates the WebSocket API:
-
-```bash
-node src/lib/test-device.js
-```
-
-This will:
-1. Connect to the WebSocket server
-2. Authenticate as device `door-001`
-3. Simulate several RFID scans
-4. Show the responses from the server
+Use a dedicated test reader and a disposable local database. Set `MAKERPASS_API_KEY` and `MAKERPASS_DEVICE_ID` in your environment, then run `node test-websocket.js`. The client authenticates and disconnects. Setting `MAKERPASS_RFID` also submits one real scan. This can start or end a machine session. Use `MAKERPASS_WS_URL` to override the local WebSocket URL.
 
 ### Starting the WebSocket Server
 
 ```bash
 npm run build
-npm run preview  # or npm start
+ORIGIN=http://localhost:3000 npm run preview
 ```
 
 The server will run on port 3000 (or PORT env var) and WebSocket server will be available at `/ws` path.
+
+## HTTP API
+
+### Check access
+
+This checks eligibility and records an access attempt. Use WebSocket scans to start and end machine sessions. A billing hold, local hold, archive, disabled resource or another operator’s session prevents access on both transports.
+
+```
 POST /api/access
 ```
 
@@ -468,7 +469,7 @@ X-Resource-ID: RESOURCE_ID
 ```json
 {
     "status": "granted|denied",
-    "reason": "granted|denied|invalid_rfid|access_not_permitted"
+    "reason": "granted|invalid_resource|resource_disabled|invalid_rfid|user_disabled|subscription_inactive|waiver_required|training_required|manual_tracking|access_not_permitted|machine_in_use"
 }
 ```
 
@@ -526,3 +527,43 @@ X-Resource-ID: RESOURCE_ID
     "error": "Invalid API key"
 }
 ```
+
+## Access history
+
+Send each scan through one transport. HTTP and WebSocket call the same decision function. HTTP checks eligibility. WebSocket also toggles the machine session. Two reader messages are two operations, so avoid replaying a toggle. Unknown resource IDs have no corresponding resource row to attach a log to.
+
+Access history uses `timestamp` (UTC) and `success`. The old `access_time` and `access_granted` columns remain for compatibility. Resource, member, dashboard, director and access-log reads share the same filters. Date ranges include the selected local days through the start of the next day, exclusive. Successful machine starts count once. A separate end row records closure and appears as **Ended**. The session row owns usage. Retention counts include all audit rows. Event attendance lives in the ticket roster and never unlocks a door or machine.
+
+## Ticket scanner
+
+Send a POST to `/api/check-in` over HTTPS from a trusted scanner backend. Set `SCANNER_TOKEN` on the dashboard to an independent random secret of at least 32 characters. A missing or short setting disables this endpoint. Keep credentials out of distributed apps and QR codes. Use the authenticated staff page for scanning in a browser.
+
+```http
+POST /api/check-in
+Authorization: Bearer <SCANNER_TOKEN>
+Content-Type: application/json
+
+{"event_id":42,"code":"makerpass:0123456789abcdef0123456789abcdef"}
+```
+
+The QR contains the opaque code with the `makerpass:` prefix. Pasted codes also work without the prefix. Use the numeric event ID from the staff event URL. A first successful check-in returns HTTP 200 with `{"checked_in":true,"name":"Example Guest"}`. A duplicate, wrong event or inactive pass returns HTTP 409 with `checked_in:false` and an explanation. Show this to the operator. HTTP 401 indicates failed authentication. Staff can undo a mistake on the roster. Each change records time and source.
+
+## Director reports
+
+`GET /api/director?topic=events&days=30` requires `Authorization: Bearer <DIRECTOR_TOKEN>`. Topics are `members`, `events` and `operations`. Invalid ranges or topics return 400. See the [MCP guide](agent/README.md) for the report definitions and connection options.
+
+## Machine jobs and waivers
+
+The machine label opens `/job/{resource_id}`. This is a member form. Each submission uses the member portal session and a single-use request ID. No reader key is embedded in the QR image. Usage accumulates at submission. Missing courses block both form display and submission until completed in the LMS or verified for that machine by staff. The shared report excludes voided jobs. A QR machine returns `manual_tracking` for HTTP reader requests and rejects device authentication.
+
+Missing any required current waiver returns `waiver_required` from the access API. The WebSocket equivalent is a denial with the reason “Required waiver incomplete”. End-of-session operations remain available. Neither job reporting nor LMS completion changes waiver status.
+
+## Machine training
+
+A missing RFID machine requirement returns `training_required` over HTTP or `access_denied` with reason “Required machine training incomplete” over WebSocket. A machine uses all of its configured course IDs. Each needs either the member's exact LMS completion or a staff verification for that member and machine requirement. No LMS call occurs during a scan. LMS completion never assigns resource permissions or bypasses waivers or holds.
+
+## Learning
+
+MakerPass hosts learning at `/learning` with the existing member session. The old external `POST /api/lms` endpoint returns HTTP 410, including for old launch tokens. Course completions are issued by the integrated course and instructor workflows.
+
+A valid, unexpired certificate satisfies that course on all linked machines. An independent machine-level approval applies only to that requirement. A revoked or expired certificate cannot satisfy a requirement. The HTTP and WebSocket readers and QR job forms consult the same local training view. An operator can still end a running machine session when training expires.

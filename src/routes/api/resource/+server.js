@@ -20,14 +20,14 @@ export async function GET({ request }) {
 		// Find resource by resource ID
 		const resource = resourceDb.getByResourceId(resourceId);
 		
-		if (!resource) {
+		if (!resource || resource.manual_usage) {
 			return json({ error: 'Resource not found' }, { status: 404 });
 		}
 
 		return json({
 			resource_id: resource.resource_id,
 			name: resource.name,
-			card_present_required: Boolean(resource.card_present_required)
+			card_present_required: Boolean(resource.require_card_present)
 		});
 
 	} catch (error) {
