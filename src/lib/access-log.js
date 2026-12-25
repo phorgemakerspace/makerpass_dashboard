@@ -41,7 +41,7 @@ function selection(filters) {
 export function readLogs(db, filters) {
 	const { where, params } = selection(filters);
 	return db.prepare(`
-		SELECT al.id, al.user_id, CASE WHEN al.access_method='qr' THEN 'qr' ELSE 'legacy' END access_method, al.success, al.reason, al.session_id,
+		SELECT al.id, al.user_id, CASE WHEN al.access_method IN ('qr','static_qr') THEN al.access_method ELSE 'legacy' END access_method, al.success, al.reason, al.session_id,
 			al.session_start, al.session_end, al.timestamp,
 			CASE WHEN al.session_start IS NOT NULL THEN al.usage_minutes ELSE 0 END AS usage_minutes,
 			COALESCE(u.name, al.user_name) AS user_name, u.email AS user_email,

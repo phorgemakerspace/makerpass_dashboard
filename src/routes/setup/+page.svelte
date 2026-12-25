@@ -174,7 +174,7 @@
 
 			<div class="mt-6">
 				<div class="text-xs text-gray-500 text-center">
-					<p class="mb-2">Sign in and open Resources to pair a QR display.</p>
+					<p class="mb-2">Sign in and open Resources to configure QR access.</p>
 					<p>Make sure to save your credentials securely.</p>
 				</div>
 			</div>

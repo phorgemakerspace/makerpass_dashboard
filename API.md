@@ -61,9 +61,36 @@ On timeout or disconnect MakerPass reports an unconfirmed command. An unconfirme
 
 The live socket, challenges and pending commands are process-local. A restart invalidates all codes. Reconnect devices after a restart. Sessions and usage survive in SQLite. Neither Vite alone nor a load-balanced set of independent Node processes provides this protocol. Filter `code` query strings from proxy logs and disable caching on member routes. A rotating code limits reuse but does not establish physical presence. A live image can be relayed before expiry. Use an additional on-site check where required.
 
+## Static QR labels
+
+Print only `https://<host>/use/<resource_id>`. GET returns the resource page after member sign-in. The resource configuration chooses the actions. A job-only label opens the existing job flow. A controlled static resource uses the same authenticated `qr_auth` connection and acknowledgement protocol as a rotating display. It receives `{"type":"qr_static"}` when idle, with no timer or display code. Disabled and active states work as above.
+
+The signed-in phone makes two same-origin JSON POSTs to `/use/<resource_id>/challenge` on an explicit tap. The server requires the portal cookie and an Origin matching the configured public origin.
+
+1. Send `{"phase":"issue","operation":"unlock"}` for a door, or use `start` for a machine. The response contains `nonce` (UUID) and `expires_at` (Unix milliseconds). It expires after 45 seconds. No controller command is sent yet.
+2. Immediately send `{"phase":"redeem","operation":"unlock","nonce":"<returned UUID>"}`. The nonce is bound to the authenticated member, portal session, resource, operation and live controller socket. MakerPass consumes it before dispatch and rechecks access. A new challenge supersedes an outstanding one for that member on this resource. A disconnect or controller refresh invalidates outstanding requests.
+3. A missing member session gives HTTP 401. An invalid origin gives 403. Stale, repeated, mismatched, denied or unconfirmed actions give 409. A successful response requires a matching positive controller acknowledgement. Never automatically retry a failed or unconfirmed action. Session owners use the usual stop form. Access logs use `static_qr` for these events and `qr` for rotating displays.
+
+A copied URL can be used by an eligible member from any location. Keep the challenge out of links, browser storage and logs. This mechanism only limits use of an individual challenge.
+
+Run `npm run build` followed by `node scripts/test-static-qr.js` to exercise the HTTP and WebSocket flow in a disposable database.
+
+### Relay integration
+
+For static access the `qr_command.command_id` is the nonce. Its wire deadline is the earlier of the challenge expiry and five seconds from dispatch. A screen is optional. Integrate [RelayGuard.h](firmware/RelayGuard.h) into the controller’s serialized handler. Keep one guard per controller across reconnects. After checking the resource, operation, synchronized time and local controls, run the action through the guard, for example for an unlock command:
+
+```cpp
+static RelayGuard guard;
+const int status = guard.run(authenticated, commandId, expiresAtMs, utcNowMs,
+    []() { return requestLocalDoorPulse(); });
+sendQrResult(commandId, status == 200);
+```
+
+The callback and reply functions are firmware integration points. The guard records the ID before actuation, even if the callback fails. It rejects invalid or expired requests (401) and duplicate IDs or a full replay buffer (409). These local status codes map to `ok:false` on the existing WebSocket. Never re-enable a machine on reconnect, persist pending commands across boots or energize motion directly. Validate the hardware separately. Run the host check with `c++ -std=c++11 tests/relay-guard.cpp -o /tmp/makerpass-relay-test && /tmp/makerpass-relay-test`.
+
 ## Access history
 
-The signed-in phone submits a live code. MakerPass checks permissions, billing, holds, waivers and applicable certifications before requesting a controller action. Only a matching controller response confirms a start or unlock. The old shared device key, card scan protocol and HTTP reader endpoints have been retired.
+The signed-in phone submits a rotating code or redeems a static-label challenge. MakerPass checks permissions, billing, holds, waivers and applicable certifications before requesting a controller action. Only a matching controller response confirms a start or unlock. The old shared device key, card scan protocol and HTTP reader endpoints have been retired.
 
 Access history uses `timestamp` (UTC) and `success`. The old `access_time` and `access_granted` columns remain for compatibility. Resource, member, dashboard, director and access-log reads share the same filters. Date ranges include the selected local days through the start of the next day, exclusive. Successful machine starts count once. A separate end row records closure and appears as **Ended**. The session row owns usage. Retention counts include all audit rows. Event attendance lives in the ticket roster and never unlocks a door or machine.
 

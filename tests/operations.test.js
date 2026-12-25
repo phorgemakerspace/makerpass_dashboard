@@ -37,7 +37,7 @@ test('manual usage is scoped, deduplicated, service-aware and independent of acc
 	const submit = () => submitJob(manual.resourceId,id,job);
 	assert.equal(submitJob(reader.resourceId,id,job),false);
 	assert.equal(submitJob(manual.resourceId,null,job),false);
-	for (const minutes of [0, -20, 1.5, 1441]) {
+	for (const minutes of [0, -20, 1.5, Number.MAX_SAFE_INTEGER+1]) {
 		assert.equal(submitJob(manual.resourceId,id,form({minutes,request_id:randomUUID()})),false);
 	}
 	assert.equal(submit(),true);
@@ -53,6 +53,42 @@ test('manual usage is scoped, deduplicated, service-aware and independent of acc
 	assert.equal(logDb.getTotalUsage(resource).total_minutes,0);
 	resourceDb.updateStatus(resource,false);
 	assert.equal(submitJob(manual.resourceId,id,form({minutes:2,request_id:randomUUID()})),false);
+});
+
+test('job times accept slicer hours and minutes or total minutes without starting a session', () => {
+	const resource = manual.lastInsertRowid;
+	maintenanceDb.createInterval({ resource_id:resource, interval_type:'usage', interval_value:600,
+		display_unit:'hours', warning_threshold:10, name:'Service' });
+	const log = fields => submitJob(manual.resourceId,id,form({ request_id:randomUUID(), ...fields }));
+	for (const fields of [
+		{}, {hours:'',minutes:''}, {hours:0,minutes:0}, {hours:1,minutes:60},
+		{days:-1}, {days:1.5}, {days:'9'.repeat(400)}, {hours:-1,minutes:75}, {hours:1.5}, {minutes:'1e2'}, {hours:'foo'}
+	]) assert.equal(log(fields),false);
+	assert.equal(log({hours:'02',minutes:'05'}),true);
+	assert.equal(log({hours:1,minutes:''}),true);
+	assert.equal(log({hours:'',minutes:90}),true);
+	assert.equal(log({minutes:15}),true);
+	assert.equal(logDb.getTotalUsage(resource).total_minutes,290);
+	assert.equal(maintenanceDb.getMaintenanceStatus(resource)[0].remainingMinutes,310);
+	assert.equal(log({hours:24}),true);
+	assert.equal(logDb.getTotalUsage(resource).total_minutes,1730);
+	assert.equal(logDb.getActiveSession(resource),undefined);
+	assert.equal(logDb.counts().total,0);
+});
+
+test('multi-day prints count once toward maintenance in all supported input formats', () => {
+	const resource = manual.lastInsertRowid;
+	maintenanceDb.createInterval({resource_id:resource,interval_type:'usage',interval_value:12000,
+		display_unit:'hours',warning_threshold:30,name:'Nozzle'});
+	for (const fields of [{days:2,hours:3,minutes:15},{hours:51,minutes:15},{minutes:3075}]) {
+		const job = form({ ...fields, request_id:randomUUID() });
+		assert.equal(submitJob(manual.resourceId,id,job),true);
+		assert.equal(submitJob(manual.resourceId,id,job),false);
+	}
+	assert.equal(logDb.getTotalUsage(resource).total_minutes,9225);
+	assert.equal(maintenanceDb.getMaintenanceStatus(resource)[0].remainingMinutes,2775);
+	assert.equal(logDb.getActiveSession(resource),undefined);
+	assert.equal(logDb.counts().total,0);
 });
 
 test('required waivers gate QR access without trapping a running session', () => {
@@ -287,4 +323,31 @@ test('setup expires on replacement, timeout, archive or a change of address', as
 	db.prepare("UPDATE users SET email='new@example.org' WHERE id=?").run(id);
 	assert.equal(hasPassword(id),false);
 	assert.equal(await passwordLogin('new@example.org',pw,'local'),null);
+});
+
+test('upgrading the 24-hour job table preserves reports, voids, indexes and request keys', async () => {
+	const { initializeOperations } = await import('../src/lib/operations-schema.js');
+	db.exec(`
+		DROP TABLE machine_jobs;
+		CREATE TABLE machine_jobs (
+			id INTEGER PRIMARY KEY, resource_id INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+			member_id INTEGER NOT NULL REFERENCES users(id), minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 1440),
+			note TEXT NOT NULL, submitted_at TEXT NOT NULL, request_id TEXT UNIQUE NOT NULL, voided_at TEXT
+		);
+		CREATE INDEX machine_jobs_resource ON machine_jobs(resource_id,submitted_at);
+	`);
+	const insert = db.prepare("INSERT INTO machine_jobs VALUES(?,?,?,?,'PLA','2026-01-10',?,?)");
+	const original = randomUUID();
+	insert.run(15,manual.lastInsertRowid,id,1440,original,null);
+	insert.run(18,manual.lastInsertRowid,id,25,randomUUID(),'2026-01-11');
+	const rows = () => db.prepare('SELECT * FROM machine_jobs ORDER BY id').all();
+	const before = rows();
+	initializeOperations(db);
+	initializeOperations(db);
+	assert.deepEqual(rows(),before);
+	assert.ok(db.pragma('index_list(machine_jobs)').some(i => i.name === 'machine_jobs_resource'));
+	assert.equal(submitJob(manual.resourceId,id,form({minutes:1441,request_id:original})),false);
+	assert.equal(submitJob(manual.resourceId,id,form({minutes:1441,request_id:randomUUID()})),true);
+	assert.equal(logDb.getTotalUsage(manual.lastInsertRowid).total_minutes,2881);
+	assert.deepEqual(db.pragma('foreign_key_check'),[]);
 });

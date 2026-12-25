@@ -62,7 +62,7 @@ export function initializeLearning(db) {
 				coalesce(c.expires_at,s.expires_at) expires_at,
 				(c.member_id IS NOT NULL OR s.id IS NOT NULL) AS trained
 			FROM machine_requirements q JOIN resources r ON r.id=q.resource_id
-			JOIN users u ON r.manual_usage=1 OR EXISTS (
+			JOIN users u ON (r.manual_usage=1 AND r.static_access=0) OR EXISTS (
 				SELECT 1 FROM user_resources p WHERE p.user_id=u.id AND p.resource_id=r.id
 			)
 			LEFT JOIN certification_status c ON c.member_id=u.id AND c.course=q.course AND c.validity='Valid'

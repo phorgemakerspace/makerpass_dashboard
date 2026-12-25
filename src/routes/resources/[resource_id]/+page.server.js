@@ -42,7 +42,8 @@ export async function load({ params, url }) {
 	const timezone = adminDb.getTimezone();
 	
 	if (resource.qr_access) resource.connection_status = qrAccess.online(resource.resource_id) ? 'online' : 'offline';
-	const link = resource.manual_usage ? url.origin + '/job/' + resource.resource_id : null;
+	const link = resource.manual_usage || resource.static_access
+		? (displayOrigin() || url.origin) + '/use/' + resource.resource_id : null;
 	return {
 		paired: !!getDb().prepare('SELECT 1 FROM qr_controllers WHERE resource_id=?').get(resource.id),
 		socket: displayOrigin() ? displayOrigin().replace(/^http/,'ws') + '/ws' : null,

@@ -34,7 +34,7 @@ export function load({ cookies, url }) {
 	return {
 		email, onboarding, timezone: adminDb.getTimezone(),
 		activeSessions:member && getDb().prepare(`SELECT r.name,r.resource_id,l.session_start FROM access_logs l
-			JOIN resources r ON r.id=l.resource_id WHERE l.user_id=? AND l.access_method='qr'
+			JOIN resources r ON r.id=l.resource_id WHERE l.user_id=? AND l.access_method IN ('qr','static_qr')
 			AND l.session_start IS NOT NULL AND l.session_end IS NULL ORDER BY l.id DESC`).all(member.id),
 		waivers: member && waiverHistory(member.id),
 		available: member && getDb().prepare("SELECT course FROM courses WHERE status='published'").all().map(c => c.course),

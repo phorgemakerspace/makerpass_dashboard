@@ -27,7 +27,7 @@
 	{#if !data.email}
 		<section class="panel stack max-w-md mx-auto">
 			<h1 class="heading">Sign in</h1>
-			<p class="muted">{data.display ? 'Signing in will automatically unlock the door or start your session if you have access and the code is still valid. Otherwise, scan the display again.' : 'Use the email on your membership or ticket. Guests are welcome.'}</p>
+			<p class="muted">{data.display ? 'Sign in to return to the resource. A live rotating scan can grant access automatically. Printed labels require a separate action.' : 'Use the email on your membership or ticket. Guests are welcome.'}</p>
 			{#if !useCode && !form?.email}
 				<form class="stack" action="?/login" method="POST" {@attach signIn}>
 					<input type="hidden" name="display" value={data.display || ''}/>

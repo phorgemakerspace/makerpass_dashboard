@@ -31,7 +31,7 @@ In **Settings → Theme**, choose a member logo and preview the shared navigatio
 
 ## Manage members
 
-- Use **Members** to create local members and assign individual resource permissions. Members sign in on their phones to scan rotating displays.
+- Use **Members** to create local members and assign individual resource permissions. Members sign in on their phones to use rotating displays or printed labels.
 - **Hold** blocks new scans. **Release** removes only the local hold. Neither changes a subscription or stops a machine already in use.
 - **Archive** keeps the member, permissions, and history for restoration. It blocks access and leaves billing unchanged. End active machine sessions first.
 - Synced members need an active or trialing subscription in addition to local approval. Local members do not need Stripe. A scheduled cancellation leaves the subscription in place until its status changes. Monitor webhook delivery, since access checks use the latest saved state. Turning off integration stops updates and keeps that state.
@@ -91,7 +91,7 @@ Optional integrations use independent secrets. Generate each separately with `op
 
 ## Member onboarding
 
-1. Create the entrance as a rotating QR door and publish your approved safety course in Learning.
+1. Create the entrance as a rotating or static QR door and publish your approved safety course in Learning.
 2. In **Settings → Waivers**, publish your approved terms and require them for access. This applies to all members. In **Settings → Welcome email**, customize the invitation and check delivery status.
 3. In **Settings → Onboarding**, select the front door and course together. Leaving both blank keeps door permissions manual. Optionally enable **Require manager approval**. It defaults to off. These settings are recorded at signup for new Stripe members. Existing assignments and bulk imports are unchanged.
 4. The first active or trialing subscription assigns the selected door once. Members see the steps in **My account**. Entry needs a password, a valid course certificate, at least one required waiver and signatures for all current required waivers. Voiding a signature or revoking a certificate blocks the next scan. Removing the last required waiver pauses automatic entry.
@@ -112,11 +112,26 @@ Run `npm run demo:qr` with Node 24 to try an isolated, loopback-only demonstrati
 
 To test onboarding, sign in to the employee dashboard and choose **Settings → Waivers → Require for access** on the practice waiver. Return to the simulator, choose **Simulate Stripe signup**, and open the invitation. The demo uses a sample course and the workshop entrance. No real Stripe request or email is sent.
 
-1. Choose **Rotating QR display** in **Resources → Add Resource** or **Edit**. A printed job label only records manual time.
-2. Under **Details**, generate a key and configure the ESP32 using the [display protocol](API.md#rotating-qr-displays). Use a single production Node process with an HTTPS origin reachable from phones. Changes to the resource type or access method clear the pairing. Replace a controller key when the device is idle.
+1. Choose **Rotating QR display** in **Resources → Add Resource** or **Edit**.
+2. Under **Details**, generate a key and configure the ESP32 using the [display protocol](API.md#rotating-qr-displays). Use a single production Node process with an HTTPS origin reachable from phones. Changing resource type or switching to job logging only clears the pairing. Switching between controlled modes keeps the key and requires a reconnect. Replace a controller key when the device is idle.
 3. Assign permissions in the member profile. Holds, subscription state, required waivers and course requirements apply. Opening the scan in the foreground automatically requests a door unlock or starts a machine session for an eligible member. Sign-in can resume a live scan. The phone links to any required waivers and courses. Scan again after completing them. Use a modern browser with JavaScript and Fetch Metadata headers. Expired or previously used links require another scan. A live code can still be shared during its 30-second lifetime.
 4. The session page shows elapsed time. Open **My account → View or end session** to return later. A stop is only recorded when confirmed by the paired device. The original access-log session owns the usage time for maintenance. No additional manual job entry is needed.
 5. A disconnected device cannot confirm a stop. Check the equipment locally, reconnect the controller and reconcile the session. Never rely on the web page as a safety stop.
+
+## Static QR access
+
+Choose **Resources → Add Resource** or **Edit → Static QR label**. Under **Details**, print the label or download the QR image. Its only contents are the site address and `/use/<resource_id>`. Existing `/job/` labels remain usable. The same printed label can follow a change in static actions.
+
+| Resource | Label action | Controller |
+| --- | --- | --- |
+| Door | Unlock with one tap | Paired relay |
+| Machine | Start and end sessions | Paired interlock |
+| Machine | Log job time only | None |
+| Machine | Sessions and manual job logging | Paired interlock |
+
+For controlled resources, pair under **Details**, grant permissions and configure training and waivers as usual. Opening the label or returning from sign-in never activates equipment. **Unlock** or **Start session** requests a single-use 45-second challenge. The controller must acknowledge the command. With both machine actions enabled, session minutes count automatically. Use **Log job time** for other work only. That form checks the same eligibility rules and is unavailable during an active session.
+
+**A saved link works remotely.** A challenge prevents replay of an individual command. An eligible member with a copy can always request a fresh one. Use a rotating display or an independent local presence check where necessary. See the [controller integration](API.md#static-qr-labels) before connecting hardware. In the demo, try **Side entrance**, **Practice drill press** and **Job log only**.
 
 ## Require training for a machine
 
@@ -130,12 +145,12 @@ The built-in introduction (`getting-started-v1`) is self-reported and intended f
 
 ## Machines without interlocks
 
-Choose **Resources → Add Resource** or edit an existing machine. Select **Printed QR label · job time only**. End any active machine session first. A printed label cannot unlock or enable anything.
+Choose **Resources → Add Resource** or edit an existing machine. Select **Static QR label → Log job time only**. End any active machine session first. This mode cannot activate equipment.
 
 Under **Machine training**, add the required courses just as you would for a rotating display. All signed-in, non-archived members can report QR jobs without individual machine permissions. Missing training replaces the form with a course link and is checked again at submission. Choose **Open training** to launch the requested course and **Return to job log** to resume. An LMS completion applies to every machine using that exact course ID. A resource-level staff approval applies only to one machine. Use **Check job logging** to preview the result.
 
 1. Set the correct public HTTPS origin before printing. In machine **Details**, print the label or download the QR image.
-2. Add a usage-based maintenance interval. After using the machine, members scan the label with a phone camera, sign in if prompted and enter 1–1,440 minutes with optional notes. Without SMTP, staff provide sign-in codes individually from member profiles.
+2. Add a usage-based maintenance interval. Members scan the label, sign in if prompted and enter a run time or slicer estimate. Enter days, hours and minutes as shown by the slicer, or use total hours or total minutes. Leave unused fields blank. Multi-day jobs count once toward maintenance. Notes are optional. Without email delivery, staff provide sign-in codes individually from member profiles.
 3. **Recent job reports** shows the last 50 reports. Staff can void mistakes. The shared service calculation combines previous session usage with valid job minutes reported since the most recent service for each interval. Manual time is attributed to submission time. Submit before servicing the machine.
 4. Job reporting requires a signed-in, non-archived member. Reporting never authorizes the equipment or creates an access event. Members with a hold can still report completed work.
 
@@ -145,7 +160,7 @@ Use **Settings → Waivers** and **Settings → Welcome email**.
 
 - Publish your own approved text as an optional waiver first. Members review it in **My account**, check the agreement box and type their name. The saved record includes the version, statement, signer, account email and time. Members and staff can print the signed copy.
 - On a member profile, expand an unsigned waiver, record the signer and date, then attach a signed PDF, PNG or JPEG up to 5 MiB or enter the existing record location. Confirm that the document covers the displayed terms. Staff can download the original or void a mistaken completion. Attachments live in SQLite, so protect backups and allow at least 6 MiB request bodies at the proxy. File format checks are basic and do not scan for malware.
-- Use the **Unsigned waivers** filter and review outstanding counts before selecting **Require for access**. Each required waiver immediately blocks new rotating QR access for everyone missing that version. Making a waiver optional removes that condition. Revising a document keeps its history and requests fresh signatures. Retiring it removes it from new signings. A running machine can still end its session.
+- Use the **Unsigned waivers** filter and review outstanding counts before selecting **Require for access**. Each required waiver immediately blocks new QR access for everyone missing that version. Making a waiver optional removes that condition. Revising a document keeps its history and requests fresh signatures. Retiring it removes it from new signings. A running machine can still end its session.
 - Customize the welcome subject and text using `{{name}}`, `{{account}}` and `{{events}}`. Preview the saved message on a profile, copy it for Gmail and mark it sent. With email delivery configured, staff can queue a welcome manually or enable automatic welcomes for staff-created members. New Stripe subscription welcomes run independently of the staff enrollment toggle. Bulk sync and existing members are excluded. The production worker checks the recipient before delivery. Check sending or failed messages before retrying. Welcomes never opt members into news and event emails.
 
 ## Integrated learning

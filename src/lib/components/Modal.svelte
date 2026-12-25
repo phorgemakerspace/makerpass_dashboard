@@ -40,14 +40,14 @@
 {#if isVisible}
 	<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-tabindex -->
 	<div 
-		class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50 flex items-start sm:items-center justify-center p-4 pt-8 sm:pt-4"
+		class="fixed inset-0 overflow-y-auto bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50 flex items-start justify-center p-4 pt-8 sm:pt-4"
 		on:click={handleBackdropClick}
 		role="dialog"
 		aria-modal="true"
 		tabindex="-1"
 		aria-labelledby={title ? 'modal-title' : undefined}
 	>
-		<div class="bg-white rounded-lg shadow-xl {sizeClasses} w-full mx-4">
+		<div class="bg-white rounded-lg shadow-xl {sizeClasses} w-full mx-4 my-auto">
 			<!-- Header -->
 			{#if title || $$slots.header}
 				<div class="px-4 sm:px-6 py-4 border-b border-gray-200">

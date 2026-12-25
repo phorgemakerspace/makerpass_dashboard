@@ -16,14 +16,16 @@ export function load({ cookies, params, url, request, isDataRequest, setHeaders 
 		if (qrAccess.expiry(key,code)) cookies.set('display_scan',key+'.'+code,{
 			path:'/account',httpOnly:true,secure:url.protocol === 'https:',sameSite:'lax',maxAge:30
 		});
+		else cookies.delete('display_scan',{path:'/account'});
 		redirect(303, '/account?display='+encodeURIComponent(key));
 	}
 	const user = session.member;
 	if (!user) error(403,'Sign in with your membership email to access this resource.');
 	const resource = resourceDb.getByResourceId(key);
-	if (!resource?.qr_access) error(404,'Display access unavailable.');
+	if (resource?.manual_usage && !resource.qr_access) redirect(303,'/job/'+encodeURIComponent(key));
+	if (!resource?.qr_access) error(404,'QR access unavailable.');
 	const last = getDb().prepare(`SELECT id,session_start,session_end FROM access_logs
-		WHERE user_id=? AND resource_id=? AND access_method='qr' AND session_start IS NOT NULL
+		WHERE user_id=? AND resource_id=? AND access_method IN ('qr','static_qr') AND session_start IS NOT NULL
 		ORDER BY id DESC LIMIT 1`).get(user.id,resource.id);
 	const decision = phoneDecision(resource,user);
 	const prerequisites = ['waiver_required','training_required'].includes(decision.reason);
@@ -32,9 +34,10 @@ export function load({ cookies, params, url, request, isDataRequest, setHeaders 
 	if (entry?.door_id === resource.id && !entry.trained)
 		missing.push({course:entry.course,title:entry.title,available:entry.available});
 	return {
+		staticAccess:!!resource.static_access, manual:!!resource.manual_usage,
 		key, name:resource.name, kind:resource.type, category:resource.category,
 		online:qrAccess.online(key), member:user.name, timezone:adminDb.getTimezone(),
-		code:decision.granted && qrAccess.expiry(key,code) ? code : null,
+		code:!resource.static_access && decision.granted && qrAccess.expiry(key,code) ? code : null,
 		now:Date.now(), last, decision, missing
 	};
 }

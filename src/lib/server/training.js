@@ -20,10 +20,10 @@ export function machineTraining(resource) {
 	const members = db.prepare(`SELECT u.id,u.name,u.email FROM users u
 		WHERE u.archived_at IS NULL AND (? OR EXISTS (
 			SELECT 1 FROM user_resources p WHERE p.user_id=u.id AND p.resource_id=?
-		)) ORDER BY u.name COLLATE NOCASE`).all(resource.manual_usage, resource.id);
+		)) ORDER BY u.name COLLATE NOCASE`).all(Number(!resource.qr_access), resource.id);
 	const records = db.prepare('SELECT * FROM machine_training WHERE resource_id=?').all(resource.id);
 	const courses = db.prepare("SELECT course,title FROM courses WHERE status='published' ORDER BY title").all();
-	return { manual: !!resource.manual_usage, requirements, members, records, courses };
+	return { manual: !resource.qr_access, requirements, members, records, courses };
 }
 
 export function configureTraining(machineKey, form) {
@@ -58,15 +58,15 @@ export function updateTraining(scope, form) {
 	return db.transaction(() => {
 		const id = scope.memberId ?? Number(form.get('member'));
 		const key = scope.machineKey ?? form.get('machine');
-		const person = db.prepare(`SELECT u.name,r.name machine,r.id resource_id,r.manual_usage,r.enabled
-			FROM users u JOIN resources r ON r.manual_usage=1 OR EXISTS (
+		const person = db.prepare(`SELECT u.name,r.name machine,r.id resource_id,r.qr_access,r.enabled
+			FROM users u JOIN resources r ON r.qr_access=0 OR EXISTS (
 				SELECT 1 FROM user_resources p WHERE p.user_id=u.id AND p.resource_id=r.id
 			)
 			WHERE u.id=? AND u.archived_at IS NULL AND r.resource_id=? AND r.type='machine'`).get(id,key);
 		if (!person) throw new EventProblem('Assign this machine to a current member first.');
 		const op = form.get('operation');
 		if (op === 'preview') {
-			if (person.manual_usage) {
+			if (!person.qr_access) {
 				const granted = !!person.enabled && !needsTraining(id,person.resource_id);
 				const decision = !person.enabled ? 'Machine disabled' : granted ? 'Job logging allowed' : 'Training required';
 				return { preview: { member: id, granted, decision } };

@@ -1,4 +1,6 @@
 <script>
+	import { formatDuration } from '$lib/utils.js';
+	import { accessMethodLabel } from '$lib/resource-mode.js';
 	import MachineTraining from '$lib/components/MachineTraining.svelte';
 	import { enhance } from '$app/forms';
 	import Breadcrumb from '$lib/components/Breadcrumb.svelte';
@@ -172,17 +174,6 @@
 		return 'bg-green-500';
 	}
 	
-	function formatDuration(minutes) {
-		if (!minutes) return '0 minutes';
-		
-		const hours = Math.floor(minutes / 60);
-		const mins = minutes % 60;
-		
-		if (hours === 0) return `${mins} minutes`;
-		if (mins === 0) return `${hours} hours`;
-		return `${hours}h ${mins}m`;
-	}
-	
 	function getConnectionStatusColor(status) {
 		return status === 'online' ? 'text-green-600' : 'text-gray-400';
 	}
@@ -233,8 +224,8 @@
 				</div>
 				<div class="flex items-center space-x-4">
 					<span class="{getConnectionStatusColor(data.resource.connection_status)} text-lg flex items-center" title="Connection Status">
-						{getConnectionStatusIcon(data.resource.connection_status)}
-						<span class="ml-2 text-sm text-gray-600">{data.resource.manual_usage ? 'QR tracking' : data.resource.connection_status}</span>
+						{#if data.resource.qr_access}{getConnectionStatusIcon(data.resource.connection_status)}{/if}
+						<span class="ml-2 text-sm text-gray-600">{data.resource.qr_access ? data.resource.connection_status : 'Job log only'}</span>
 					</span>
 					<span class="px-3 py-1 rounded-full text-sm font-medium {data.resource.enabled ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}">
 						{data.resource.enabled ? 'Enabled' : 'Disabled'}
@@ -245,8 +236,8 @@
 
 		{#if data.resource.qr_access}
 			<section class="panel stack mb-6">
-				<div class="row"><h2 class="subheading">Rotating QR display</h2><span class="tag">{data.paired ? 'Key issued' : 'Setup required'}</span></div>
-				<p class="muted">Use this resource’s key to connect its ESP32. MakerPass sends a single-use link every 30 seconds. Eligible members get access automatically when they open a scan on their phone.</p>
+				<div class="row"><h2 class="subheading">{data.resource.static_access ? 'Static QR controller' : 'Rotating QR display'}</h2><span class="tag">{data.paired ? 'Key issued' : 'Setup required'}</span></div>
+				<p class="muted">Use this resource’s key to connect its ESP32. {#if data.resource.static_access}The printed label opens a member page. Only an eligible member’s tap can send a command. A copy of the label works remotely.{:else}MakerPass sends a single-use link every 30 seconds. Eligible members get access automatically when they open a scan on their phone.{/if}</p>
 				{#if data.socket}
 					<p class="text-sm break-all">WebSocket · <code>{data.socket}</code><br/>Resource ID · <code>{data.resource.resource_id}</code></p>
 				{:else}
@@ -275,12 +266,12 @@
 			<div class="panel row mb-6">
 				<div id="job-label" class="text-center mx-auto">
 					<h2 class="subheading">{data.resource.name}</h2>
-					<img width="190" height="190" class="mx-auto" src={data.qr} alt="Scan to log job time" />
-					<p class="font-semibold">Scan after use to log job time</p>
+					<img width="190" height="190" class="mx-auto" src={data.qr} alt="Static QR for {data.resource.name}" />
+					<p class="font-semibold">{data.resource.type === 'door' ? 'Scan to unlock' : data.resource.static_access ? (data.resource.manual_usage ? 'Scan for sessions or job time' : 'Scan to start a session') : 'Scan to log job time'}</p>
 				</div>
 				<div class="stack flex-1">
-					<h2 class="subheading">QR job tracking</h2>
-					<p class="muted">Place this label on the machine. Members sign in, complete any required training and enter their run time. Each entry counts toward usage-based maintenance.</p>
+					<h2 class="subheading">Static QR label</h2>
+					<p class="muted">{#if data.resource.static_access}Members sign in and tap {data.resource.type === 'door' ? 'Unlock' : 'Start session'}. The label contains only the resource URL. {#if data.resource.manual_usage}Sessions count automatically. Log only additional, untracked jobs manually.{/if}{:else}Members sign in, complete any required training and enter their run time. Each entry counts toward maintenance.{/if}</p>
 					<a class="textlink break-all" href={data.link}>{data.link}</a>
 					<div class="flex flex-wrap gap-3">
 						<button class="secondary" on:click={() => window.print()}>Print label</button>
@@ -289,12 +280,12 @@
 				</div>
 			</div>
 		{/if}
-		{#if data.link || data.jobs.length}
+		{#if data.resource.manual_usage || data.jobs.length}
 			<details class="panel mb-6" open={!!data.jobs.length}>
 				<summary class="font-semibold cursor-pointer">Recent job reports</summary>
 				{#each data.jobs as job}
 					<div class="row mt-3 border-t pt-3">
-						<div class="min-w-0 break-words"><strong>{job.name} · {job.minutes} min</strong>
+						<div class="min-w-0 break-words"><strong>{job.name} · {formatDuration(job.minutes)}</strong>
 							<p class="muted">{dateFormatter.formatDateTimeShort(job.submitted_at)}{job.note ? ' · ' + job.note : ''}</p>
 						</div>
 						{#if job.voided_at}<span class="tag">Voided</span>
@@ -357,7 +348,7 @@
 									<div class="flex justify-between items-center py-2 border-b border-gray-100 last:border-0">
 										<div>
 											<p class="text-sm font-medium text-gray-900">{log.user_name || 'Unknown member'}</p>
-											<p class="text-xs text-gray-500">{dateFormatter.formatDateTimeShort(log.timestamp)}</p>
+											<p class="text-xs text-gray-500">{dateFormatter.formatDateTimeShort(log.timestamp)} · {accessMethodLabel(log.access_method)}</p>
 											{#if log.reason}
 												<p class="text-xs text-blue-600">{log.reason}</p>
 											{/if}

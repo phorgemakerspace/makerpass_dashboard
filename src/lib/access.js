@@ -12,7 +12,7 @@ export function needsTraining(memberId, resourceId) {
 }
 
 const messages = {
-	invalid_resource: 'Display access unavailable',
+	invalid_resource: 'QR access unavailable',
 	session_active: 'You already have a session on this machine',
 	waiver_required: 'Required waiver incomplete',
 	training_required: 'Required training incomplete',
@@ -28,7 +28,7 @@ const messages = {
 };
 
 function denial(resource,user) {
-	if (resource?.manual_usage) return 'manual_tracking';
+	if (resource?.manual_usage && !resource.qr_access) return 'manual_tracking';
 	if (!resource?.qr_access) return 'invalid_resource';
 	if (!resource.enabled) return 'resource_disabled';
 	if (!user?.enabled || user.archived_at) return 'user_disabled';

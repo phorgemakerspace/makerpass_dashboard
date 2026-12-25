@@ -14,7 +14,7 @@ export function savePolicy(form) {
 	return db.transaction(() => {
 		if (!!door !== !!course) throw new EventProblem('Choose both a front door and a safety course, or leave both blank.');
 		if (door && !db.prepare("SELECT 1 FROM resources WHERE id=? AND type='door' AND qr_access=1").get(door))
-			throw new EventProblem('Choose a rotating QR door.');
+			throw new EventProblem('Choose a QR access door.');
 		if (course && !db.prepare("SELECT 1 FROM courses WHERE course=? AND status='published'").get(course))
 			throw new EventProblem('Choose a published safety course.');
 		db.prepare('UPDATE onboarding_policy SET door_id=?,course=?,approval=? WHERE id=1').run(door,course,approval);

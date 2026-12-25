@@ -1,4 +1,5 @@
 <script>
+	import { modeLabel, resourceMode } from '$lib/resource-mode.js';
 	import { formatDateTimeShort } from '$lib/utils/datetime.js';
 	import { enhance } from '$app/forms';
 	import { refreshAll } from '$app/navigation';
@@ -39,7 +40,25 @@
 		'Other'
 	];
 
+	let saving = false;
+	let saveError = '';
+	const saveResource = enhance(({ cancel }) => {
+		if (saving) return cancel();
+		saving = true;
+		saveError = '';
+		return async ({result, update}) => {
+			try {
+				if (result.type === 'success') {
+					await update({reset:false, navigate:false});
+					closeModals();
+				} else if (result.type === 'redirect') await update();
+				else saveError = result.data?.error || 'Could not save this resource. Please try again.';
+			} finally { saving = false; }
+		};
+	});
+
 	function openAddModal() {
+		saveError = '';
 		newResource = {
 			name: '',
 			type: 'door',
@@ -51,7 +70,8 @@
 	}
 
 	function openEditModal(resource) {
-		editingResource = { ...resource, mode:resource.manual_usage ? 'manual' : 'qr' };
+		saveError = '';
+		editingResource = { ...resource, mode:resourceMode(resource) };
 		showEditModal = true;
 	}
 
@@ -166,7 +186,7 @@
 								<div class="flex items-start justify-between mb-3">
 									<div class="flex-1">
 										<h3 class="font-medium text-gray-900">{resource.name}</h3>
-										<p class="text-sm text-gray-500">ID: {resource.resource_id} · {resource.manual_usage ? 'Job label' : 'Rotating QR'}</p>
+										<p class="text-sm text-gray-500">ID: {resource.resource_id} · {modeLabel(resource)}</p>
 									</div>
 									<div class="flex items-center space-x-2">
 										<span class="{getConnectionStatusColor(resource.connection_status)} text-lg" title="Connection Status">
@@ -270,10 +290,10 @@
 											<div class="flex items-start justify-between mb-3">
 												<div class="flex-1">
 													<h4 class="font-medium text-gray-900">{resource.name}</h4>
-													<p class="text-sm text-gray-500">ID: {resource.resource_id} · {resource.manual_usage ? 'Job label' : 'Rotating QR'}</p>
+													<p class="text-sm text-gray-500">ID: {resource.resource_id} · {modeLabel(resource)}</p>
 												</div>
 												<div class="flex items-center space-x-2">
-													{#if !resource.manual_usage}<span class="{getConnectionStatusColor(resource.connection_status)} text-lg" title="Connection Status">
+													{#if resource.qr_access}<span class="{getConnectionStatusColor(resource.connection_status)} text-lg" title="Connection Status">
 														{getConnectionStatusIcon(resource.connection_status)}
 													</span>{/if}
 													<Toggle
@@ -283,7 +303,7 @@
 												</div>
 											</div>
 											
-											{#if resource.manual_usage}
+											{#if !resource.qr_access}
 												<p class="text-sm mb-3">QR job tracking · Open Details for the label</p>
 											{:else if resource.isActive}
 												<div class="text-sm mb-3">
@@ -337,7 +357,7 @@
 
 <!-- Add Resource Modal -->
 <Modal isOpen={showAddModal} title="Add New Resource" on:close={closeModals}>
-	<form id="add-resource-form" method="POST" action="?/create" {@attach enhance()} on:submit={closeModals}>
+	<form id="add-resource-form" method="POST" action="?/create" {@attach saveResource}>
 		<div class="space-y-4">
 			<FormField
 				label="Name"
@@ -371,6 +391,7 @@
 				/>
 			{/if}
 			<AccessMode resource={newResource}/>
+			{#if saveError}<p role="alert" class="problem">{saveError}</p>{/if}
 		</div>
 	</form>
 	
@@ -378,7 +399,7 @@
 		<Button variant="secondary" on:click={closeModals} fullWidth class="sm:w-auto">
 			Cancel
 		</Button>
-		<Button variant="primary" type="submit" form="add-resource-form" fullWidth class="sm:w-auto">
+		<Button variant="primary" type="submit" disabled={saving} form="add-resource-form" fullWidth class="sm:w-auto">
 			Add Resource
 		</Button>
 	</div>
@@ -387,7 +408,7 @@
 <!-- Edit Resource Modal -->
 <Modal isOpen={showEditModal && editingResource} title="Edit Resource" on:close={closeModals}>
 	{#if editingResource}
-		<form id="edit-resource-form" method="POST" action="?/update" {@attach enhance()} on:submit={closeModals}>
+		<form id="edit-resource-form" method="POST" action="?/update" {@attach saveResource}>
 			<input type="hidden" name="id" value={editingResource.id} />
 			
 			<div class="space-y-4">
@@ -423,6 +444,7 @@
 				/>
 			{/if}
 			<AccessMode resource={editingResource}/>
+			{#if saveError}<p role="alert" class="problem">{saveError}</p>{/if}
 			</div>
 		</form>
 	{/if}
@@ -450,7 +472,7 @@
 				<Button variant="secondary" on:click={closeModals} fullWidth class="sm:w-auto">
 					Cancel
 				</Button>
-				<Button variant="primary" type="submit" form="edit-resource-form" fullWidth class="sm:w-auto">
+				<Button variant="primary" type="submit" disabled={saving} form="edit-resource-form" fullWidth class="sm:w-auto">
 					Update Resource
 				</Button>
 			</div>

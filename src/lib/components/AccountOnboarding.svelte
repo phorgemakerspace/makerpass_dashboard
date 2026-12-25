@@ -22,7 +22,7 @@
 		{/if}
 		{#if entry.approval_pending}<p class="notice">Waiting for manager approval. You can finish your other steps now.</p>
 		{:else if entry.assigned && data.member.access === 'Enabled'}
-			<p class="notice">{entry.door_enabled ? 'Ready for entry. Scan the QR display at the door.' : 'The door is currently disabled. Contact staff.'}</p>
+			<p class="notice">{entry.door_enabled ? 'Ready for entry. Scan the QR code at the door.' : 'The door is currently disabled. Contact staff.'}</p>
 		{/if}
 	</section>
 {/if}

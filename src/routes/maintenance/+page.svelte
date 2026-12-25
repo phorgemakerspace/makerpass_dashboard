@@ -1,4 +1,5 @@
 <script>
+	import { formatDuration } from '$lib/utils.js';
 	import { enhance } from '$app/forms';
 	import Modal from '$lib/components/Modal.svelte';
 	import Button from '$lib/components/Button.svelte';
@@ -88,15 +89,6 @@
 		userSearch = '';
 		showUserDropdown = false;
 		userSearchResults = [];
-	}	function formatDuration(minutes) {
-		if (!minutes) return '0 minutes';
-		
-		const hours = Math.floor(minutes / 60);
-		const mins = minutes % 60;
-		
-		if (hours === 0) return `${mins} minutes`;
-		if (mins === 0) return `${hours} hours`;
-		return `${hours}h ${mins}m`;
 	}
 	
 	// Format interval in the user's original input format

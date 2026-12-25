@@ -1,4 +1,5 @@
 <script>
+	import { accessMethodLabel } from '$lib/resource-mode.js';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import { createDateFormatter } from '$lib/utils/datetime.js';
 	
@@ -178,7 +179,7 @@
 											{log.user_name || 'Unknown User'} → {log.resource_name}
 										</div>
 										<div class="text-sm text-gray-500 mt-1">
-											<div class="break-all">{log.access_method === 'qr' ? 'Phone QR' : 'Legacy'}</div>
+											<div class="break-all">{accessMethodLabel(log.access_method)}</div>
 											<div>Resource: {log.resource_id} | {log.reason}</div>
 										</div>
 									</div>

@@ -1,3 +1,4 @@
+import { resourceMode, modeFields } from './resource-mode.js';
 import { migrateControllers } from './qr-migration.js';
 import { initializeOperations } from './operations-schema.js';
 import { initializeCommunity } from './community-schema.js';
@@ -430,9 +431,10 @@ export const resourceDb = {
 	create(resource) {
 		const db = getDb();
 		const resourceId = generateResourceId();
+		const mode = modeFields(resource.type, resourceMode(resource));
 		const stmt = db.prepare(`
-			INSERT INTO resources (resource_id, name, type, enabled, connection_status, category, manual_usage, qr_access)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO resources (resource_id, name, type, enabled, connection_status, category, manual_usage, qr_access, static_access)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`);
 		return { 
 			...stmt.run(
@@ -442,21 +444,21 @@ export const resourceDb = {
 				resource.enabled !== false ? 1 : 0,
 				resource.connection_status || 'offline',
 				resource.category || null,
-				resource.type === 'machine' && resource.manual_usage ? 1 : 0,
-				resource.type === 'machine' && resource.manual_usage ? 0 : 1
+				mode.manual_usage, mode.qr_access, mode.static_access
 			), 
 			resourceId 
 		};
 	},
 
 	update(id, resource) {
+		const mode = modeFields(resource.type, resourceMode(resource));
 		const db = getDb();
 		const stmt = db.prepare(`
 			UPDATE resources SET 
 				name = ?, 
 				type = ?, 
 				enabled = ?, 
-				category = ?, manual_usage = ?, qr_access = ?
+				category = ?, manual_usage = ?, qr_access = ?, static_access = ?
 			WHERE id = ?
 		`);
 		return stmt.run(
@@ -464,8 +466,7 @@ export const resourceDb = {
 			resource.type,
 			resource.enabled ? 1 : 0,
 			resource.category || null,
-			resource.type === 'machine' && resource.manual_usage ? 1 : 0,
-			resource.type === 'machine' && resource.manual_usage ? 0 : 1,
+			mode.manual_usage, mode.qr_access, mode.static_access,
 			id
 		);
 	},
@@ -926,10 +927,10 @@ export const logDb = {
 		);
 	},
 
-	startSession(userId, resourceId) {
+	startSession(userId, resourceId, access_method = 'qr') {
 		return this.create({
 			user_id: userId, resource_id: resourceId, success: true,
-			reason: 'Session started', session_start: new Date().toISOString()
+			access_method, reason: 'Session started', session_start: new Date().toISOString()
 		});
 	},
 

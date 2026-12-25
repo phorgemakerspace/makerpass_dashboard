@@ -23,7 +23,7 @@
 		queueMicrotask(() => {
 			const code = new URL(location.href).searchParams.get('code');
 			if (code) goto(location.pathname, { shallow: true, replace: true });
-			if (!scanForm) return;
+			if (data.staticAccess || !scanForm) return;
 			const navigation = performance.getEntriesByType('navigation')[0];
 			if (code === data.code && window.top === window && document.visibilityState === 'visible' &&
 				!document.prerendering && navigation?.type === 'navigate') {
@@ -37,6 +37,33 @@
 		},5000);
 		return () => { clearInterval(clock); clearInterval(poll); };
 	});
+
+	async function requestAccess() {
+		if (busy || !data.staticAccess || running || !data.online || !data.decision.granted ||
+			window.top !== window || document.visibilityState !== 'visible') return;
+		const key = data.key;
+		const operation = machine ? 'start' : 'unlock';
+		const post = async body => {
+			const response = await fetch('/use/' + encodeURIComponent(key) + '/challenge', {
+				method:'POST', headers:{'content-type':'application/json'}, redirect:'error',
+				body:JSON.stringify({ operation, ...body }), signal:AbortSignal.timeout(12000)
+			});
+			return response.json();
+		};
+		busy = true;
+		form = null;
+		try {
+			const challenge = await post({phase:'issue'});
+			if (challenge.error) form = challenge;
+			else if (key === data.key && document.visibilityState === 'visible' && challenge.nonce)
+				form = await post({phase:'redeem',nonce:challenge.nonce});
+		} catch {
+			form = { error:'No confirmation received. Check the controller before trying again.' };
+		} finally {
+			busy = false;
+			await refreshAll();
+		}
+	}
 
 	function submitAccess({cancel}) {
 		if (busy) return cancel();
@@ -64,7 +91,7 @@
 		{:else if form?.error}
 			<p class="problem" role="alert">{form.error}</p>
 		{:else if form?.message}
-			<p class="notice" role="status">{machine && last?.session_end ? 'Session ended.' : form.message}</p>
+			<p class="notice" role="status">{form.message}</p>
 		{/if}
 		{#if running}
 			<div class="bg-gray-900 text-white rounded-xl py-6 text-center">
@@ -97,9 +124,26 @@
 						</div>
 					{/each}
 				{/if}
-				<p class="muted">Once you’ve completed the requirements, scan the display again.</p>
+				<p class="muted">{data.staticAccess ? 'Return to this page after completing the requirements.' : 'Once you’ve completed the requirements, scan the display again.'}</p>
 			{:else}
 				<p class="problem">{data.decision.message}</p>
+			{/if}
+		{:else if data.staticAccess}
+			{#if data.online}
+				<p class="muted">{machine ? 'Start only when you are at the machine. Session time counts toward maintenance.' : 'Tap Unlock when you are at the door.'}</p>
+				<button type="button" class="action w-full min-h-12" disabled={busy} on:click={requestAccess}>
+					{machine ? 'Start session' : 'Unlock'}
+				</button>
+				<noscript><p class="problem">Enable JavaScript to request access.</p></noscript>
+			{:else}
+				<p class="problem">Controller offline. Check with staff.</p>
+				<button class="secondary" on:click={() => refreshAll()}>Check again</button>
+			{/if}
+			{#if data.manual}
+				<div class="border-t pt-4 stack">
+					<p class="muted">Ran a job without a session? Log only time that wasn’t tracked automatically.</p>
+					<a class="secondary" href="/job/{data.key}?log=1">Log job time</a>
+				</div>
 			{/if}
 		{:else if data.code && !skipped && !form}
 			<form hidden method="POST" action="/use/{data.key}" bind:this={scanForm} {@attach enhance(submitAccess)}>

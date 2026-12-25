@@ -196,3 +196,118 @@ test('scan prerequisites identify only missing courses and distinguish staff-onl
 	assert.equal(missingTraining(other,machine.id).length,2);
 	assert.deepEqual(missingTraining(owner,door.id),[]);
 });
+
+function useLabel(resource, manual_usage = false) {
+	resourceDb.update(resource.id, { ...resource, static_access:true, manual_usage });
+	return resourceDb.getById(resource.id);
+}
+const request = (nonce, operation='unlock', session='signed-in') => ({nonce, operation, session});
+
+test('a printed door label does nothing until the member explicitly claims one 45-second challenge', async () => {
+	const key = useLabel(door).resource_id;
+	const screen = connect(door);
+	assert.deepEqual(screen.last,{type:'qr_static'});
+	assert.equal(hub.expiry(key,'anything'),null);
+	assert.ok((await hub.execute(key,owner,{operation:'unlock',code:'anything'})).error);
+	assert.ok(hub.challenge(machine.resource_id,owner,'signed-in','start').error);
+	const before = Date.now();
+	const { nonce, expires_at } = hub.challenge(key,owner,'signed-in','unlock');
+	assert.ok(nonce && expires_at >= before+45000 && expires_at <= Date.now()+45000);
+	assert.ok((await hub.execute(key,other,request(nonce))).error);
+	assert.ok((await hub.execute(key,owner,request(nonce,'unlock','other login'))).error);
+	assert.ok((await hub.execute(key,owner,request(nonce,'start'))).error);
+	assert.equal(screen.last.type,'qr_static');
+	const pending = hub.execute(key,owner,request(nonce));
+	assert.equal(screen.last.command_id,nonce);
+	assert.ok(screen.last.expires_at <= expires_at);
+	assert.ok((await hub.execute(key,owner,request(nonce))).error);
+	screen.result(nonce);
+	screen.result(nonce);
+	assert.ok((await pending).message);
+	assert.ok((await hub.execute(key,owner,request(nonce))).error);
+	assert.equal(screen.messages.filter(m=>m.type==='qr_command').length,1);
+	assert.equal(screen.last.type,'qr_static');
+	assert.deepEqual(logDb.getAll().map(row=>row.access_method),['static_qr']);
+});
+
+test('static challenges expire, remain resource scoped and die on reconnect or negative acknowledgement', async () => {
+	const key = useLabel(door).resource_id;
+	const key2 = useLabel(create('Gate','door')).resource_id;
+	const secret = pairController(key);
+	connect(door,secret);
+	const gate = resourceDb.getByResourceId(key2);
+	permissionDb.grant(owner,gate.id);
+	connect(gate);
+	const issue = () => hub.challenge(key,owner,'signed-in','unlock').nonce;
+	const old = issue();
+	assert.ok((await hub.execute(key2,owner,request(old))).error);
+	hub.devices.get(key).challenges.get(owner).expires = Date.now()-1;
+	assert.ok((await hub.execute(key,owner,request(old))).error);
+	const second = issue();
+	const screen = connect(door,secret);
+	assert.ok((await hub.execute(key,owner,request(second))).error);
+	const third = issue();
+	const fresh = issue();
+	assert.ok((await hub.execute(key,owner,request(third))).error);
+	const pending = hub.execute(key,owner,request(fresh));
+	screen.result(fresh,false);
+	assert.ok((await pending).error);
+	assert.ok((await hub.execute(key,owner,request(fresh))).error);
+	assert.equal(logDb.counts().granted,0);
+	hub.disconnect(key);
+	assert.ok(hub.challenge(key,owner,'signed-in','unlock').error);
+});
+
+test('static access rechecks eligibility immediately before dispatch and consumes a denied request', async () => {
+	const key = useLabel(door).resource_id;
+	const screen = connect(door);
+	const issue = () => hub.challenge(key,owner,'signed-in','unlock');
+	const {nonce} = issue();
+	permissionDb.revoke(owner,door.id);
+	assert.ok((await hub.execute(key,owner,request(nonce))).error);
+	permissionDb.grant(owner,door.id);
+	assert.ok((await hub.execute(key,owner,request(nonce))).error);
+	db.exec("UPDATE users SET subscription_status='past_due'");
+	assert.match(issue().error,/subscription/);
+	db.exec("UPDATE users SET subscription_status='active',enabled=0");
+	assert.match(issue().error,/hold/);
+	db.exec("UPDATE users SET enabled=1; INSERT INTO waivers(title,body,revision,required) VALUES('Safety','Review',1,1)");
+	assert.match(issue().error,/waiver/);
+	assert.equal(screen.last.type,'qr_static');
+	assert.equal(logDb.counts().granted,0);
+});
+
+test('combined machine label gates both paths and records each session or standalone job once', async () => {
+	const {submitJob} = await import('../src/lib/server/jobs.js');
+	const {randomUUID} = await import('node:crypto');
+	const r = useLabel(machine,true);
+	const key = r.resource_id;
+	const screen = connect(r);
+	const job = form({request_id:randomUUID(),minutes:8});
+	const issue = () => hub.challenge(key,owner,'signed-in','start');
+	configureTraining(key,form({operation:'add',course:'getting-started-v1'}));
+	assert.match(issue().error,/training/);
+	assert.equal(submitJob(key,owner,job),false);
+	db.prepare("INSERT INTO training_completions(member_id,course,title) VALUES(?,'getting-started-v1','Intro')").run(owner);
+	permissionDb.revoke(owner,r.id);
+	assert.equal(submitJob(key,owner,job),false);
+	permissionDb.grant(owner,r.id);
+	const {nonce} = issue();
+	const pending = hub.execute(key,owner,request(nonce,'start'));
+	screen.result(nonce);
+	assert.ok((await pending).message);
+	assert.equal(screen.last.type,'qr_active');
+	assert.equal(submitJob(key,owner,job),false);
+	const sessionId = screen.last.session_id;
+	db.prepare("UPDATE access_logs SET session_start=datetime('now','-5 minutes') WHERE id=?").run(sessionId);
+	const stop = {operation:'stop',sessionId};
+	assert.ok((await hub.execute(key,other,stop)).error);
+	const ending = hub.execute(key,owner,stop);
+	screen.result(screen.last.command_id);
+	assert.ok((await ending).message);
+	assert.equal(submitJob(key,owner,job),true);
+	assert.equal(submitJob(key,owner,job),false);
+	assert.equal(logDb.getTotalUsage(r.id).total_minutes,13);
+	assert.equal(logDb.counts().granted,1);
+	assert.deepEqual(logDb.getAll().slice(0,2).map(row=>row.access_method),['static_qr','static_qr']);
+});

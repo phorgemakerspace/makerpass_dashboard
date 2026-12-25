@@ -1,4 +1,5 @@
 <script>
+	import { accessMethodLabel } from '$lib/resource-mode.js';
 	import { downloadCsv } from '$lib/csv.js';
 	import { goto } from '$app/navigation';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
@@ -175,7 +176,7 @@
 											{log.user_name || 'Unknown User'} → {log.resource_name}
 										</div>
 										<div class="text-gray-500 mt-1">
-											<div class="break-all">{log.access_method === 'qr' ? 'Phone QR' : 'Legacy'}</div>
+											<div class="break-all">{accessMethodLabel(log.access_method)}</div>
 											<div>Resource: {log.resource_id}</div>
 											<div>Reason: {log.reason}</div>
 										</div>
@@ -237,7 +238,7 @@
 										</div>
 									</td>
 									<td class="px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-900">
-										{log.access_method === 'qr' ? 'Phone QR' : 'Legacy'}
+										{accessMethodLabel(log.access_method)}
 									</td>
 									<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
 										{log.reason}

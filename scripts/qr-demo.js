@@ -10,7 +10,7 @@ import QRCode from 'qrcode';
 import { DateTime } from 'luxon';
 
 const host = '127.0.0.1';
-const port = 3210;
+const port = Number(process.env.QR_DEMO_PORT || 3210);
 const address = host + ':' + port;
 const origin = 'http://' + address;
 process.env.ORIGIN = origin;
@@ -41,7 +41,10 @@ await activate(setupLink(id,origin).split('/').at(-1),password);
 const screens = [
 	{name:'Workshop entrance',type:'door'},
 	{name:'Practice mill',type:'machine'},
-	{name:'Training lathe',type:'machine',course:'getting-started-v1'}
+	{name:'Training lathe',type:'machine',course:'getting-started-v1'},
+	{name:'Side entrance',type:'door',static_access:true},
+	{name:'Practice drill press',type:'machine',static_access:true,manual_usage:true},
+	{name:'Job log only',type:'machine',manual_usage:true}
 ];
 const server = createServer((req,res) => {
 	if (req.headers.host !== address) return res.writeHead(403).end();
@@ -81,7 +84,7 @@ const server = createServer((req,res) => {
 	button{background:#c3491c;border:0;color:white;font:inherit;font-weight:600;border-radius:9px;padding:10px 18px;cursor:pointer}
 	a{font-weight:600;color:#993a10}small{color:#4b5563}code{user-select:all;overflow-wrap:anywhere}
 	[hidden]{display:none!important}</style><header>MakerPass &nbsp; / &nbsp; Local simulator</header>
-	<main><h1>Test a rotating display</h1>
+	<main><h1>Test QR access</h1>
 	<form method="post" action="/account?/login" target="_blank">
 		<input type="hidden" name="email" value="${email}">
 		<input type="hidden" name="password" value="${password}">
@@ -91,7 +94,7 @@ const server = createServer((req,res) => {
 	<code>${email}</code> and password <code>${password}</code>.</details>
 	<p><a href="/login" target="_blank">Employee dashboard</a> · The local demo terminal shows the administrator login.</p>
 	<p><a href="/community" target="_blank">Browse events</a> · <a href="/community/tickets" target="_blank">My tickets</a></p>
-	<p>Click a display to simulate a scan. The door unlocks or the session starts automatically. Use End session to stop the timer. The training lathe requires a short demo course before your first session.</p>
+	<p>Sign in as Sam, then click a QR code. Rotating displays activate automatically. Printed labels wait for a tap or a job report. The training lathe requires a demo course.</p>
 	<small>Local simulation only. The codes point to this computer. No hardware is connected.</small>
 	<section>${screens.map(s=>'<article><h2>'+s.name+'</h2><a target="_blank" hidden><img alt="Simulated QR display"><br>Open phone page</a><p>Connecting…</p></article>').join('')}</section>
 	<h2>Try member onboarding</h2>
@@ -122,9 +125,9 @@ const server = createServer((req,res) => {
 			document.querySelectorAll('article').forEach((card,i)=>{
 				const s=screens[i], link=card.querySelector('a'), image=card.querySelector('img');
 				const seconds=Math.ceil((s.expires-Date.now())/1000);
-				link.hidden=!(s.url && seconds>0);
+				link.hidden=!(s.url && (s.printed || seconds>0));
 				if(!link.hidden && link.href!==s.url){link.href=s.url;image.src=s.image}
-				card.querySelector('p').textContent=link.hidden ? s.status || 'Refreshing…' : 'Refreshes in '+seconds+'s';
+				card.querySelector('p').textContent=s.printed ? 'Static QR · '+s.status : link.hidden ? s.status || 'Refreshing…' : 'Refreshes in '+seconds+'s';
 			});
 		} catch {
 			document.querySelectorAll('article').forEach(card=>{
@@ -142,6 +145,13 @@ await once(server,'listening');
 
 for (const screen of screens) {
 	const r = resourceDb.create({...screen,qr_access:true,category:'Other'});
+	if (screen.static_access || screen.manual_usage) {
+		screen.printed = true;
+		screen.url = origin+'/use/'+r.resourceId;
+		screen.image = await QRCode.toDataURL(screen.url,{width:300,margin:4});
+		screen.status = 'Log job time';
+		if (!screen.static_access) continue;
+	}
 	permissionDb.grant(id,r.lastInsertRowid);
 	if (screen.course) configureTraining(r.resourceId,new URLSearchParams({operation:'add',course:screen.course}));
 	// Pair once and keep the credential out of the public screen data.
@@ -160,7 +170,7 @@ getDb().prepare(`INSERT INTO courses(course,title,summary,status,content)
 		quiz:[{prompt:'Which display should you scan for entry?',choices:['Workshop entrance','Practice mill'],correct:0}]
 	}));
 publish(new URLSearchParams({title:'Practice waiver',body:'This document is for testing the signature flow in the local simulator only.'}));
-savePolicy(new URLSearchParams({door:resourceDb.getAllByType('door')[0].id,course}));
+savePolicy(new URLSearchParams({door:resourceDb.getAllByType('door').find(r=>!r.static_access).id,course}));
 
 // A booked seat and open dates for exercising the member calendar.
 const today = DateTime.now().setZone(adminDb.getTimezone()).startOf('day');
@@ -178,10 +188,11 @@ for (const [days,kind,title,location,description] of [
 	if (kind === 'Workshop') reserveSeat(event, { memberId: id });
 }
 
+const seenCommands = new Map();
 function connectDisplay(screen,resourceId,key,retryMs=500) {
 	const socket = new WebSocket('ws://'+address+'/ws',{handshakeTimeout:5000});
 	const send = data => socket.send(JSON.stringify(data));
-	const clear = status => Object.assign(screen,{url:null,image:null,expires:0,status});
+	const clear = status => Object.assign(screen,screen.printed ? {status} : {url:null,image:null,expires:0,status});
 	socket.on('open',() => send({type:'qr_auth',resource_id:resourceId,controller_key:key}));
 	socket.on('error',error => console.warn(screen.name, error.message));
 	socket.on('close',() => {
@@ -192,6 +203,8 @@ function connectDisplay(screen,resourceId,key,retryMs=500) {
 		const msg = JSON.parse(raw);
 		if (msg.type === 'qr_ready') {
 			retryMs=500;
+		} else if (msg.type === 'qr_static') {
+			clear(screen.type === 'door' ? 'Tap to unlock' : 'Session or job log');
 		} else if (msg.type === 'qr_code') {
 			clear('Refreshing…');
 			try {
@@ -204,7 +217,11 @@ function connectDisplay(screen,resourceId,key,retryMs=500) {
 			}
 		} else if (msg.type === 'qr_command') {
 			clear('Processing…');
-			if (Date.now()<msg.expires_at) send({type:'qr_result',command_id:msg.command_id,ok:true});
+			const now = Date.now();
+			for (const [id,expiry] of seenCommands) if (expiry <= now) seenCommands.delete(id);
+			const ok = !!msg.command_id && !seenCommands.has(msg.command_id) && now < msg.expires_at && msg.expires_at <= now+5000;
+			if (ok) seenCommands.set(msg.command_id,now+45000);
+			send({type:'qr_result',command_id:msg.command_id,ok});
 		} else if (msg.type === 'qr_active') {
 			clear('Session active · End from My account');
 		} else if (msg.type === 'qr_disabled') {
