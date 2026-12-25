@@ -17,14 +17,13 @@ const { initControllers } = await import(websocketPath);
 
 const { mailReady } = await import(isInBuild ? '../src/lib/server/mail.js' : './src/lib/server/mail.js');
 const { processWelcomes } = await import(isInBuild ? '../src/lib/server/welcome.js' : './src/lib/server/welcome.js');
-if (mailReady()) {
-	const drain = async () => {
-		try { await processWelcomes(); }
-		catch { console.error('Email queue unavailable'); }
-		finally { setTimeout(drain, 5000).unref(); }
-	};
-	drain();
+// Staff can connect or disconnect Gmail while the server is running.
+async function drain() {
+	try { if (mailReady()) await processWelcomes(); }
+	catch { console.error('Email queue unavailable'); }
+	finally { setTimeout(drain, 5000).unref(); }
 }
+drain();
 
 const port = process.env.PORT || 3000;
 const host = process.env.HOST || '0.0.0.0';

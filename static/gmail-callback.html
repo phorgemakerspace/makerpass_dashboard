@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connecting Gmail · MakerPass</title>
+<p>Returning to <a href="/settings?tab=welcome">MakerPass email settings</a>…</p>
+<!-- A same-origin POST restores the Strict dashboard session after Google consent.
+     Only the authenticated settings action can validate state and exchange a code. -->
+<form method="post" action="/settings?/finishGmail&tab=welcome">
+	<input type="hidden" name="state">
+	<input type="hidden" name="code">
+</form>
+<script>
+	const params = new URLSearchParams(location.search);
+	history.replaceState(null, '', location.pathname);
+	const form = document.forms[0];
+	form.elements.state.value = params.get('state') || '';
+	form.elements.code.value = params.get('code') || '';
+	if (form.elements.state.value) form.submit();
+</script>
+</html>

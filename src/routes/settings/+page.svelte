@@ -94,14 +94,20 @@
 	let syncStats = null;
 	let syncError = '';
 
-	async function startStripeSync() {
+	let includeHistory = false;
+	let previewSync = true;
+
+	async function startStripeSync(preview = true) {
+		if (syncInProgress) return;
+		previewSync = preview;
 		showSyncModal = true;
 		syncInProgress = true;
-		syncMessage = 'Syncing members from Stripe... This may take a few minutes for large accounts.';
+		syncMessage = preview ? 'Reading subscriptions from Stripe…' : 'Updating MakerPass members…';
 		syncStats = null;
 		syncError = '';
 		const fd = new FormData();
-		fd.append('admin_id', data.adminId);
+		fd.append('mode', preview ? 'preview' : 'apply');
+		fd.append('scope', includeHistory ? 'all' : 'active');
 		try {
 			const res = await fetch('?/syncStripeUsers', { method: 'POST', headers: { accept: 'application/json' }, body: fd });
 			const out = deserialize(await res.text());
@@ -442,8 +448,7 @@
 					<div class="bg-white p-4 sm:p-6 rounded-lg shadow">
 						<h2 class="text-lg font-medium text-gray-900 mb-4">Stripe Integration</h2>
 						<p class="text-sm text-gray-600 mb-6">
-							Configure Stripe webhook integration to automatically manage user subscriptions and access.
-							Sync imports new members and updates billing only. Link existing members with matching emails from their profiles.
+							Stripe webhooks keep subscriptions up to date. Preview a one-time import below. Review matching emails and link existing members from their profiles.
 						</p>
 						
 						<form method="POST" action="?/updateStripeSettings" {@attach saveSettings}>
@@ -570,10 +575,10 @@
 										variant="primary"
 										type="button"
 										class="bg-purple-600 hover:bg-purple-700"
-										title="Import and update users from Stripe subscriptions"
-										on:click={startStripeSync}
+										title="Preview members from saved Stripe settings"
+										on:click={() => { includeHistory = false; startStripeSync(); }}
 									>
-										Sync Members
+										Preview sync
 									</Button>
 								</div>
 							</div>
@@ -602,12 +607,21 @@
 				{#if syncError}
 					<p class="text-sm text-red-600">{syncError}</p>
 				{:else}
-					<p class="text-sm text-gray-800">{syncMessage}</p>
+					<p class="font-medium text-gray-900">{syncMessage}</p>
+					{#if previewSync}
+						<label class="flex items-start gap-2 text-sm mt-4">
+							<input class="mt-0.5 rounded" type="checkbox" checked={includeHistory}
+								on:change={event => { includeHistory = event.currentTarget.checked; startStripeSync(); }}/>
+							Include new records for inactive and former subscribers
+						</label>
+					{/if}
+					<p class="muted my-3">{includeHistory ? 'Imports all subscription statuses.' : 'Adds only active or trialing subscribers.'} Updates billing for linked members, including cancellations. No welcome emails, passwords or door assignments. Stripe stays unchanged.</p>
 					{#if syncStats}
 						<ul class="text-sm text-gray-700 list-disc pl-5 space-y-1">
-							<li>Processed: {syncStats.processed}</li>
-							<li>Created: {syncStats.created}</li>
-							<li>Updated: {syncStats.updated}</li>
+							<li>Subscriptions checked: {syncStats.processed}</li>
+							<li class="font-semibold">New members: {syncStats.created} ({syncStats.inactive} inactive)</li>
+							<li>Billing updates: {syncStats.updated}</li>
+							{#if syncStats.excluded}<li>Inactive customers excluded: {syncStats.excluded}</li>{/if}
 							<li>Unchanged: {syncStats.unchanged}</li>
 							<li>Skipped: {syncStats.skipped}</li>
 							<li>Conflicts: {syncStats.conflicts}</li>
@@ -627,7 +641,11 @@
 
 		<div slot="footer" class="flex justify-end space-x-3">
 			<Button variant="secondary" on:click={() => { if (!syncInProgress) showSyncModal = false; }} disabled={syncInProgress}>Close</Button>
-			<Button variant="primary" on:click={() => window.location.href = '/users'} disabled={syncInProgress}>View Members</Button>
+			{#if syncStats && previewSync}
+				<Button variant="primary" on:click={() => startStripeSync(false)} disabled={syncInProgress || !(syncStats.created || syncStats.updated)}>Apply sync</Button>
+			{:else if syncStats}
+				<Button variant="primary" on:click={() => window.location.href = '/users'}>View Members</Button>
+			{/if}
 		</div>
 	</Modal>
 </div>

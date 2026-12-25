@@ -39,9 +39,9 @@ async function planName(stripe, subscription, products) {
 
 // Only seed profile fields on import. Matching email addresses require an
 // explicit link, as they don't prove two records belong to the same person.
-export function applySubscription(customer, subscription, plan, linkId = null, welcome = false) {
+export function applySubscription(customer, subscription, plan, linkId = null, welcome = false, batch = null) {
 	const db = getDb();
-	return db.transaction(() => {
+	const reconcile = db.transaction(() => {
 		const matches = db.prepare('SELECT * FROM users WHERE customer_id = ?').all(customer.id);
 		if (matches.length > 1 || (linkId && matches.length)) return 'conflicts';
 		let member = matches[0];
@@ -53,7 +53,15 @@ export function applySubscription(customer, subscription, plan, linkId = null, w
 		}
 		if (!member) {
 			if (!email || !subscription || customer.deleted) return 'skipped';
+			if (batch?.activeOnly && !['active', 'trialing'].includes(subscription.status)) return 'excluded';
 			if (db.prepare('SELECT 1 FROM users WHERE email = ? COLLATE NOCASE').get(email)) return 'conflicts';
+			// Predict email collisions with earlier rows without creating any members.
+			if (batch?.preview) {
+				const key = email.replace(/[A-Z]/g, c => c.toLowerCase()); // SQLite NOCASE
+				if (batch.emails.has(key)) return 'conflicts';
+				batch.emails.add(key);
+				return 'created';
+			}
 			const a = customer.address;
 			const address = a && [a.line1, a.line2, a.city, a.state, a.postal_code, a.country].filter(Boolean).join(', ');
 			const result = db.prepare('INSERT INTO users (name, email, address) VALUES (?, ?, ?)')
@@ -63,7 +71,7 @@ export function applySubscription(customer, subscription, plan, linkId = null, w
 		}
 
 		const status = subscription?.status || 'none';
-		if (welcome && !linkId) {
+		if (welcome && !linkId && !batch?.preview) {
 			const signup = created || (member.subscription_status === 'incomplete' && member.subscription_id === subscription?.id);
 			enrollSubscriber(member,status,signup);
 		}
@@ -74,13 +82,15 @@ export function applySubscription(customer, subscription, plan, linkId = null, w
 			member.subscription_id === subscriptionId && member.subscription_type === plan &&
 			member.subscription_expires === ends && member.cancel_at_period_end === cancel) return 'unchanged';
 
+		if (batch?.preview) return 'updated';
 		db.prepare(`UPDATE users SET customer_id = ?, subscription_id = ?, subscription_status = ?,
 			subscription_type = ?, subscription_expires = ?, cancel_at_period_end = ?, updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?`).run(customer.id, subscriptionId, status, plan, ends, cancel, member.id);
 		logActivity(member.id, created ? 'Imported from Stripe' : linkId ? 'Stripe linked' : 'Subscription updated',
 			[plan, status, cancel ? 'Ends at period close' : null, subscriptionId].filter(Boolean).join(' · '));
 		return created ? 'created' : 'updated';
-	}).immediate();
+	});
+	return batch?.preview ? reconcile.deferred() : reconcile.immediate();
 }
 
 export async function refreshCustomer(stripe, customerId, linkId = null, welcome = false) {
@@ -95,10 +105,11 @@ export async function refreshCustomer(stripe, customerId, linkId = null, welcome
 	return applySubscription(customer, best, await planName(stripe, best, new Map()), linkId, welcome);
 }
 
-export async function syncMembers(stripe) {
+export async function syncMembers(stripe, { preview = false, activeOnly = false } = {}) {
+	const batch = { preview, activeOnly, emails: new Set() };
 	const customers = new Map();
 	const products = new Map();
-	const stats = { processed: 0, created: 0, updated: 0, unchanged: 0, conflicts: 0, skipped: 0, review: [] };
+	const stats = { processed: 0, created: 0, inactive: 0, excluded: 0, updated: 0, unchanged: 0, conflicts: 0, skipped: 0, review: [] };
 	for await (const sub of stripe.subscriptions.list({ status: 'all', limit: 100, expand: ['data.customer'] })) {
 		const id = stripeId(sub.customer);
 		customers.set(id, preferred(customers.get(id), sub));
@@ -108,7 +119,8 @@ export async function syncMembers(stripe) {
 		const customer = typeof sub.customer === 'string' ? await stripe.customers.retrieve(id) : sub.customer;
 		const current = customer.deleted ? null : sub;
 		const plan = await planName(stripe, current, products);
-		const outcome = applySubscription(customer, current, plan);
+		const outcome = applySubscription(customer, current, plan, null, false, batch);
+		if (outcome === 'created' && !['active', 'trialing'].includes(current.status)) stats.inactive++;
 		stats[outcome]++;
 		if (outcome === 'conflicts') stats.review.push({ id, email: customer.email || 'Email unavailable' });
 	}

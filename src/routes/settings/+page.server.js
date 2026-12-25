@@ -3,10 +3,11 @@ import { action } from '$lib/server/community.js';
 import { EventProblem } from '$lib/server/events.js';
 import { published, publish } from '$lib/server/waivers.js';
 import { template, saveWelcome, preview } from '$lib/server/welcome.js';
-import { mailReady } from '$lib/server/mail.js';
+import { gmailSettings, startGmail, finishGmail, disconnectGmail } from '$lib/server/gmail.js';
+import { deliver, mailReady } from '$lib/server/mail.js';
 
 import { saveBranding, defaultColors } from '$lib/server/branding.js';
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import { adminDb, settingsDb, getDb } from '$lib/database.js';
 import { getStripeClient, syncMembers } from '$lib/server/stripe.js';
 
@@ -26,6 +27,7 @@ export async function load({ url }) {
 	};
 	
 	return {
+		gmail: gmailSettings(),
 		policy: onboardingPolicy(),
 		doors: getDb().prepare("SELECT id,name,enabled FROM resources WHERE type='door' AND qr_access=1 ORDER BY name").all(),
 		courses: getDb().prepare("SELECT course,title FROM courses WHERE status='published' ORDER BY title").all(),
@@ -44,6 +46,35 @@ export async function load({ url }) {
 }
 
 export const actions = {
+	connectGmail: async ({ request, cookies }) => {
+		const url = startGmail(await request.formData(), cookies.get('session'));
+		if (!url) return fail(400, { error: 'Check the web client ID, secret and HTTPS site address.' });
+		redirect(303, url, { external: ['https://accounts.google.com'] });
+	},
+	finishGmail: async ({ request, cookies }) => {
+		try {
+			if (await finishGmail(await request.formData(), cookies.get('session'))) {
+				return { message: 'Gmail connected. Send a test to your mailbox to check delivery.' };
+			}
+			return fail(400, { error: 'Gmail connection canceled or expired. Start again and allow sending.' });
+		} catch {
+			return fail(502, { error: 'Could not connect Gmail. Check your Google web client, consent settings and server storage.' });
+		}
+	},
+	testGmail: async () => {
+		const email = gmailSettings().sender;
+		if (!email) return fail(400, { error: 'Connect Gmail first.' });
+		try {
+			await deliver(email, 'MakerPass delivery test', 'MakerPass can send email from this mailbox. This test contains no member data.');
+			return { message: 'Gmail accepted the test. Check the inbox and spam folder for ' + email + '.' };
+		} catch {
+			return fail(502, { error: 'Test failed. Check that the Gmail API is enabled and reconnect the mailbox.' });
+		}
+	},
+	disconnectGmail: () => {
+		disconnectGmail();
+		return { message: 'Gmail credentials removed from MakerPass.' };
+	},
 	onboarding: ({request}) => action(async () => savePolicy(await request.formData())),
 	publish: ({ request }) => action(async () => {
 		publish(await request.formData());
@@ -185,12 +216,15 @@ export const actions = {
 		}
 	},
 
-	syncStripeUsers: async () => {
+	syncStripeUsers: async ({ request }) => {
+		const data = await request.formData();
+		const preview = data.get('mode') !== 'apply';
+		const activeOnly = data.get('scope') !== 'all';
 		const stripe = getStripeClient();
 		if (!stripe) return fail(400, { error: 'Enable Stripe and save a secret key first.' });
 		try {
-			const stats = await syncMembers(stripe);
-			return { success: true, message: 'Membership sync complete.', stats };
+			const stats = await syncMembers(stripe, { preview, activeOnly });
+			return { success: true, message: preview ? 'Preview only. No members have changed.' : 'Membership sync complete.', stats };
 		} catch {
 			return fail(502, { error: 'Could not complete sync. Check the Stripe key and retry.' });
 		}
