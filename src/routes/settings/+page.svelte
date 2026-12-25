@@ -3,9 +3,9 @@
 	import WelcomeSettings from '$lib/components/WelcomeSettings.svelte';
 	import WaiverSettings from '$lib/components/WaiverSettings.svelte';
 	import { deserialize, enhance } from '$app/forms';
-	import { page } from '$app/stores';
-	import { replaceState } from '$app/navigation';
-	import { browser } from '$app/environment';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { browser } from '$app/env';
 	import ThemeSettings from '$lib/components/ThemeSettings.svelte';
 	import TabNavigation from '$lib/components/TabNavigation.svelte';
 	import Modal from '$lib/components/Modal.svelte';
@@ -14,8 +14,11 @@
 	export let data;
 	export let form;
 
+	// Named actions should preserve the current settings tab.
+	const saveSettings = enhance(() => ({ update }) => update({ navigate: false }));
+
 	// Tab management
-	let activeTab = $page.url.searchParams.get('tab') || 'onboarding';
+	let activeTab = page.url.searchParams.get('tab') || 'onboarding';
 	
 	$: tabs = [
 		{ 
@@ -65,9 +68,9 @@
 	function handleTabChange(event) {
 		form = null;
 		activeTab = event.detail.activeTab;
-		const url = new URL($page.url);
+		const url = new URL(page.url);
 		url.searchParams.set('tab', activeTab);
-		replaceState(url, $page.state);
+		goto(url, { shallow: true, replace: true, state: page.state });
 	}
 
 	// Maintenance threshold slider
@@ -192,7 +195,7 @@
 					<div class="bg-white p-4 sm:p-6 rounded-lg shadow">
 						<h2 class="text-lg font-medium text-gray-900 mb-4">Data Retention</h2>
 						<p class="text-sm text-gray-600 mb-4">Configure how long to keep historical data before automatic cleanup.</p>
-						<form method="POST" action="?/updateRetentionSettings" use:enhance class="space-y-4">
+						<form method="POST" action="?/updateRetentionSettings" {@attach saveSettings} class="space-y-4">
 							<input type="hidden" name="admin_id" value={data.adminId} />
 							<div>
 									<label for="access_log_retention_days" class="block text-sm font-medium text-gray-700 mb-2">
@@ -277,11 +280,10 @@
 						{/if}
 					</div>
 				
-					<form method="POST" action="?/cleanupOldData" use:enhance={({ formElement, formData, action, cancel }) => {
-						if (!confirm('Are you sure you want to permanently delete old data? This action cannot be undone.')) {
-								cancel();
-							}
-						}}>
+					<form method="POST" action="?/cleanupOldData" {@attach enhance(({ cancel }) => {
+						if (!confirm('Are you sure you want to permanently delete old data? This action cannot be undone.')) return cancel();
+						return ({ update }) => update({ navigate: false });
+					})}>
 						<input type="hidden" name="admin_id" value={data.adminId} />
 						<button
 						type="submit"
@@ -313,7 +315,7 @@
 						<h2 class="text-lg font-medium text-gray-900 mb-4">Maintenance Settings</h2>
 						<p class="text-sm text-gray-600 mb-4">Configure maintenance task display settings.</p>
 						
-						<form method="POST" action="?/updateMaintenanceThreshold" use:enhance class="space-y-4">
+						<form method="POST" action="?/updateMaintenanceThreshold" {@attach saveSettings} class="space-y-4">
 							<input type="hidden" name="admin_id" value={data.adminId} />
 							<div>
 								<label for="maintenance_threshold" class="block text-sm font-medium text-gray-700 mb-2">
@@ -355,7 +357,7 @@
 						<h2 class="text-lg font-medium text-gray-900 mb-4">Timezone Settings</h2>
 						<p class="text-sm text-gray-600 mb-4">Configure the timezone for displaying timestamps throughout the application.</p>
 						
-						<form method="POST" action="?/updateTimezone" use:enhance class="space-y-4">
+						<form method="POST" action="?/updateTimezone" {@attach saveSettings} class="space-y-4">
 							<input type="hidden" name="admin_id" value={data.adminId} />
 							<div>
 								<label for="timezone" class="block text-sm font-medium text-gray-700 mb-2">
@@ -407,9 +409,10 @@
 							<div class="border border-gray-200 rounded-lg p-4">
 								<h3 class="text-md font-medium text-gray-900 mb-2">Theme Colors</h3>
 								<p class="text-sm text-gray-600 mb-4">Reset all theme colors to the default MakerPass color scheme.</p>
-								<form method="POST" action="?/resetColors" use:enhance={({ cancel }) => {
-									if (!confirm('Reset all colors to the default theme? Your member logo will stay in place.')) cancel();
-								}}>
+								<form method="POST" action="?/resetColors" {@attach enhance(({ cancel }) => {
+									if (!confirm('Reset all colors to the default theme? Your member logo will stay in place.')) return cancel();
+									return ({ update }) => update({ navigate: false });
+								})}>
 									<button class="caution">Reset Theme Colors</button>
 								</form>
 							</div>
@@ -418,7 +421,7 @@
 							<div class="border border-gray-200 rounded-lg p-4">
 								<h3 class="text-md font-medium text-gray-900 mb-2">Maintenance Settings</h3>
 								<p class="text-sm text-gray-600 mb-4">Reset maintenance threshold to default value (75%).</p>
-								<form method="POST" action="?/updateMaintenanceThreshold" use:enhance class="inline">
+								<form method="POST" action="?/updateMaintenanceThreshold" {@attach saveSettings} class="inline">
 									<input type="hidden" name="admin_id" value={data.adminId} />
 									<input type="hidden" name="maintenance_threshold" value="75" />
 									<button
@@ -443,7 +446,7 @@
 							Sync imports new members and updates billing only. Link existing members with matching emails from their profiles.
 						</p>
 						
-						<form method="POST" action="?/updateStripeSettings" use:enhance>
+						<form method="POST" action="?/updateStripeSettings" {@attach saveSettings}>
 							<input type="hidden" name="admin_id" value={data.adminId} />
 							
 							<div class="space-y-6">

@@ -4,7 +4,7 @@ MakerPass is a SvelteKit and SQLite dashboard for a makerspace. Staff manage mem
 
 ## Run locally
 
-Use Node 24 and npm. A fresh database prompts for the first administrator. Complete setup privately before exposing the service.
+Use Node 24 and npm. If you use nvm, run `nvm use` from the project root first. SvelteKit 3 requires at least Node 22.17. A fresh database prompts for the first administrator. Complete setup privately before exposing the service.
 
 ```sh
 npm ci

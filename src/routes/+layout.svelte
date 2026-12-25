@@ -1,28 +1,28 @@
 <script>
 	import '../app.css';
 	import { setContext } from 'svelte';
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { publicPages } from '$lib/public.js';
 	import HeaderLogo from '$lib/components/HeaderLogo.svelte';
 
-	export let data;
+	let { data, children } = $props();
 
 	const staffLinks = [
 		['/', 'Dashboard'], ['/users', 'Members'], ['/events', 'Events'], ['/training','Learning'],
 		['/resources', 'Resources'], ['/maintenance', 'Maintenance'], ['/logs', 'Access Logs'], ['/settings', 'Settings']
 	];
 	const memberLinks = [['/community', 'Events'], ['/learning', 'Learning'], ['/community/tickets','My tickets'], ['/account', 'My account']];
-	let mobileMenuOpen = false;
-	let preview = null;
+	let mobileMenuOpen = $state(false);
+	let preview = $state(null);
 	setContext('previewColors', colors => preview = colors);
 	afterNavigate(() => mobileMenuOpen = false);
 
-	$: member = publicPages.has($page.route.id);
-	$: navigation = member ? memberLinks : staffLinks;
-	$: colors = preview || data.colors;
-	$: path = $page.url.pathname;
-	$: active = path === '/community/tickets' || path.startsWith('/pass/') ? '/community/tickets' : navigation.find(([href]) => path === href || path.startsWith(href + '/'))?.[0];
+	let member = $derived(publicPages.has(page.route.id));
+	let navigation = $derived(member ? memberLinks : staffLinks);
+	let colors = $derived(preview || data.colors);
+	let path = $derived(page.url.pathname);
+	let active = $derived(path === '/community/tickets' || path.startsWith('/pass/') ? '/community/tickets' : navigation.find(([href]) => path === href || path.startsWith(href + '/'))?.[0]);
 
 	async function logout() {
 		const response = await fetch('/logout', { method: 'POST' });
@@ -31,7 +31,7 @@
 </script>
 
 {#if !data.colors}
-	<slot />
+	{@render children()}
 {:else}
 	<div class="min-h-screen bg-gray-50"
 		style:--primary-color={colors.primary_color}
@@ -39,7 +39,7 @@
 		style:--link-color={colors.link_color}
 		style:--logo-color={colors.logo_color}
 		style:--logo-font-color={colors.logo_font_color}>
-		{#if $page.route.id === '/check-in'}
+		{#if page.route.id === '/check-in'}
 			<header class="nav-bg text-link">
 				<div class="mx-auto max-w-lg px-4 h-14 flex items-center justify-between gap-2">
 					<HeaderLogo src={data.memberLogo} />
@@ -61,11 +61,11 @@
 						{/each}
 					</div>
 					{#if !member}
-						<button on:click={logout} class="hidden xl:block text-link opacity-80 hover:opacity-100 px-3 py-2 text-sm font-medium">Logout</button>
+						<button onclick={logout} class="hidden xl:block text-link opacity-80 hover:opacity-100 px-3 py-2 text-sm font-medium">Logout</button>
 					{/if}
 					<button type="button" aria-label="Menu" aria-expanded={mobileMenuOpen}
 						class="{member ? 'md:hidden' : 'xl:hidden'} text-link opacity-80 hover:opacity-100 p-2"
-						on:click={() => mobileMenuOpen = !mobileMenuOpen}>
+						onclick={() => mobileMenuOpen = !mobileMenuOpen}>
 						<svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
 								d={mobileMenuOpen ? 'M6 18L18 6M6 6l12 12' : 'M4 6h16M4 12h16M4 18h16'} />
@@ -77,10 +77,10 @@
 						{#each navigation as [href, label]}
 							<a {href} class="block px-3 py-2 rounded-md font-medium hover:bg-white/10"
 								aria-current={active === href ? 'page' : undefined} class:mobile-active={active === href}
-								on:click={() => mobileMenuOpen = false}>{label}</a>
+								onclick={() => mobileMenuOpen = false}>{label}</a>
 						{/each}
 						{#if !member}
-							<button on:click={logout} class="w-full text-left px-3 py-2 rounded-md font-medium hover:bg-white/10">Logout</button>
+							<button onclick={logout} class="w-full text-left px-3 py-2 rounded-md font-medium hover:bg-white/10">Logout</button>
 						{/if}
 					</div>
 				{/if}
@@ -88,7 +88,7 @@
 		</nav>
 		{/if}
 		<main class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8" class:member>
-			<slot />
+			{@render children()}
 		</main>
 	</div>
 {/if}

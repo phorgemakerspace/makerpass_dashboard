@@ -1,10 +1,10 @@
 <script>
 	import { enhance } from '$app/forms';
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 
-	export let form;
+	let { form } = $props();
 	
-	$: setupSuccess = $page.url.searchParams.get('setup') === 'success';
+	let setupSuccess = $derived(page.url.searchParams.get('setup') === 'success');
 </script>
 
 <svelte:head>
@@ -65,7 +65,7 @@
 				</div>
 			{/if}
 
-			<form method="POST" use:enhance class="space-y-6">
+			<form method="POST" {@attach enhance()} class="space-y-6">
 				<div>
 					<label for="username" class="block text-sm font-medium text-gray-700">
 						Username

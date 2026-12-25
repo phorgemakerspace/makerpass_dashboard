@@ -21,7 +21,7 @@
 			{#if !data.user.has_waiver_policy}<p class="problem">Publish a required waiver in Settings before entry can be granted.</p>{/if}
 		{/if}
 		{#if data.user.approval_pending && !data.user.archived_at}
-			<form method="POST" action="?/approve" use:enhance>
+			<form method="POST" action="?/approve" {@attach enhance()}>
 				<button class="action">Approve membership</button>
 			</form>
 			<p class="muted">Approval leaves billing, local holds and safety requirements in place.</p>
@@ -56,7 +56,7 @@
 		<p class="muted">Account activated · Password set</p>
 	{:else if !data.user.archived_at}
 		<p class="muted">Create a private setup link for Gmail. A new link replaces any earlier invitation.</p>
-		<form method="POST" action="?/setupLink" use:enhance>
+		<form method="POST" action="?/setupLink" {@attach enhance()}>
 			<button class="secondary">Create account link</button>
 		</form>
 		{#if setup}

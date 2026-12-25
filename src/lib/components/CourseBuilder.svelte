@@ -12,7 +12,7 @@
 	let { data, form } = $props();
 	// The route keys this component by course and revision. Draft saves keep the
 	// current editor mounted, including focus and edits made during a request.
-	const course = data.course;
+	const course = untrack(() => data.course);
 	const live = course.status === 'published';
 	const editable = course.status !== 'archived';
 	let hasEdits = $state(course.hasEdits);
@@ -229,7 +229,7 @@
 					<button class="secondary" name="source" value={course.course}>Duplicate as draft</button>
 				</form>
 			{/if}
-			<form method="POST" action="?/save" id="course-save" use:enhance={save} class="controls flex items-center gap-2 flex-wrap">
+			<form method="POST" action="?/save" id="course-save" {@attach enhance(save)} class="controls flex items-center gap-2 flex-wrap">
 				<input type="hidden" name="revision" value={revision}/>
 				{#if editable}
 					<input type="hidden" name="title" value={title}/>

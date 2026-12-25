@@ -4,7 +4,7 @@
 	const placeholders = '{{name}}, {{account}}, {{events}}';
 </script>
 <div class="stack">
-	<form method="POST" action="?/welcome&tab=welcome" use:enhance class="panel stack">
+	<form method="POST" action="?/welcome&tab=welcome" {@attach enhance()} class="panel stack">
 		<h2 class="subheading">Welcome email</h2>
 		<p class="muted">Personalize the subject and message with {placeholders}. MakerPass adds a private, single-use password link at delivery. It expires in 24 hours.</p>
 		<label class="field">Subject<input required name="subject" maxlength="160" value={data.template.subject}/></label>

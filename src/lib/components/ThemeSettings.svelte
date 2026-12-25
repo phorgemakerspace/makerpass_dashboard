@@ -49,13 +49,13 @@
 				clearPreview();
 				remove = false;
 			}
-			await update();
+			await update({ navigate: false });
 			saving = false;
 		};
 	}
 </script>
 
-<form class="panel stack" method="POST" action="?/saveTheme" enctype="multipart/form-data" use:enhance={submit}>
+<form class="panel stack" method="POST" action="?/saveTheme" enctype="multipart/form-data" {@attach enhance(submit)}>
 	<div class="row">
 		<h2 class="subheading">Member logo</h2>
 		<a class="textlink" href="/community" target="_blank" rel="noreferrer">Open member site ↗</a>

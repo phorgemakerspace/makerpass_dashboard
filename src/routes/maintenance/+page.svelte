@@ -1,6 +1,5 @@
 <script>
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
 	import Modal from '$lib/components/Modal.svelte';
 	import Button from '$lib/components/Button.svelte';
 	
@@ -466,16 +465,10 @@
 		method="POST" 
 		action={selectedResource ? `/resources/${selectedResource.resource_id}?/logMaintenance` : '?/logGeneralMaintenance'}
 		class="space-y-4"
-		use:enhance={({ formElement, formData, action, cancel }) => {
-			return async ({ result, update }) => {
-				if (result.type === 'success') {
-					closeModal();
-					// Invalidate all data to refresh the page
-					await invalidateAll();
-				}
-				await update();
-			};
-		}}
+		{@attach enhance(() => async ({ result, update }) => {
+			if (result.type === 'success') closeModal();
+			await update({ navigate: false });
+		})}
 	>
 		<!-- Machine Selection (for general maintenance) -->
 		{#if !selectedResource}

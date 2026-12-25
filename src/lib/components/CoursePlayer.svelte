@@ -92,7 +92,7 @@
 				</div>
 			</div>
 		{:else}
-			<form method="POST" use:enhance={submit} class="panel stack sm:!p-8" aria-busy={busy}>
+			<form method="POST" {@attach enhance(submit)} class="panel stack sm:!p-8" aria-busy={busy}>
 				<input type="hidden" name="revision" value={progress?.revision || 0}/>
 				{#key active.position}
 					{#if active.kind === 'lesson'}

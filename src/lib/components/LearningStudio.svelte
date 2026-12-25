@@ -1,6 +1,6 @@
 <script>
-	import { page } from '$app/stores';
-	import { invalidateAll, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
+	import { refreshAll, goto } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	export let data;
 	export let form;
@@ -11,16 +11,15 @@
 		...(actor.instructor ? [['reviews','Instructor reviews · ' + pending.length], ['certifications','Certifications'], ['reports','Reports']] : []),
 		...(actor.admin ? [['roles','Roles']] : [])
 	];
-	let tab = $page.url.searchParams.get('tab') || 'courses';
+	let tab = page.url.searchParams.get('tab') || 'courses';
 	$: if (!tabs.some(([id]) => id === tab)) tab = 'courses';
 	let search = '', filter = '', message = '';
 	const matches = (...values) => values.join(' ').toLowerCase().includes(search.trim().toLowerCase());
 	function changeTab(id) {
 		tab = id;
-		const url = new URL($page.url);
+		const url = new URL(page.url);
 		url.searchParams.set('tab',id);
-		replaceState(url,$page.state);
-		invalidateAll();
+		goto(url, { shallow: true, replace: true, state: page.state }).then(() => refreshAll());
 		search = filter = '';
 		message = '';
 	}
@@ -28,7 +27,7 @@
 		const warning = submitter?.dataset.confirm;
 		if (warning && !confirm(warning)) return cancel();
 		return async ({result,update}) => {
-			await update({ reset: result.type === 'success' && !formElement.action.endsWith('?/roles') });
+			await update({ navigate: false, reset: result.type === 'success' && !formElement.action.endsWith('?/roles') });
 			message = result.data?.message || result.data?.error || '';
 		};
 	}
@@ -108,10 +107,10 @@
 	{:else if tab === 'reviews'}
 		<div class="row">
 			<div><h2 class="subheading">Practical assessments</h2><p class="muted">Verify the demonstration in person. Feedback is visible to the learner.</p></div>
-			<button class="secondary" on:click={() => invalidateAll()}>Refresh queue</button>
+			<button class="secondary" on:click={() => refreshAll()}>Refresh queue</button>
 		</div>
 		{#each pending as p (p.course + ':' + p.member_id)}
-			<form method="POST" action="?/review" class="panel stack" use:enhance={submit}>
+			<form method="POST" action="?/review" class="panel stack" {@attach enhance(submit)}>
 				<input type="hidden" name="member" value={p.member_id}/>
 				<input type="hidden" name="course" value={p.course}/>
 				<input type="hidden" name="revision" value={p.revision}/>
@@ -135,7 +134,7 @@
 			<p class="muted">All members can learn. Creators write their own drafts. Instructors review work and can issue course certifications for verified training. Only dashboard administrators can publish, revoke, assign roles or change machine requirements.</p>
 			<input class="input max-w-sm" type="search" placeholder="Find a member" aria-label="Find a member" bind:value={search}/>
 			{#each data.people.filter(p => matches(p.name,p.email)) as person (person.id)}
-				<form method="POST" action="?/roles" use:enhance={submit} class="row border-t pt-4">
+				<form method="POST" action="?/roles" {@attach enhance(submit)} class="row border-t pt-4">
 					<input type="hidden" name="member" value={person.id}/>
 					<div class="flex-1 min-w-44 break-all"><strong>{person.name}</strong><p class="muted">{person.email}</p>
 						{#if !person.enabled}<p class="muted">Roles paused while on hold</p>{/if}
@@ -150,7 +149,7 @@
 		{#if tab === 'certifications'}
 			<details class="panel">
 				<summary>Record equivalent training</summary>
-				<form class="stack mt-4" method="POST" action="?/review" use:enhance={submit}>
+				<form class="stack mt-4" method="POST" action="?/review" {@attach enhance(submit)}>
 					<p class="muted">This issues a full course certificate across all linked machines. For one machine only, ask an administrator to use Mark trained on the resource.</p>
 					<div class="grid sm:grid-cols-2 gap-4">
 						<label class="field">Member<select name="member" required>
@@ -196,7 +195,7 @@
 					<span class="tag" class:good={p.validity === 'Valid'}>{tab === 'reports' && p.state !== 'certified' ? p.state : p.validity}</span>
 					{#if tab === 'certifications' && actor.admin && p.validity === 'Valid'}
 						<details><summary class="text-sm text-red-800">Revoke</summary>
-							<form method="POST" action="?/review" use:enhance={submit} class="stack mt-2">
+							<form method="POST" action="?/review" {@attach enhance(submit)} class="stack mt-2">
 								<input type="hidden" name="member" value={p.member_id}/><input type="hidden" name="course" value={p.course}/>
 								<input type="hidden" name="certificate" value={p.certificate}/>
 								<label class="field">Reason<input name="note" required maxlength="500"/></label>

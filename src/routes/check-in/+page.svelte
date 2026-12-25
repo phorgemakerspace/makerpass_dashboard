@@ -1,6 +1,6 @@
 <script>
 	import { onMount, tick } from 'svelte';
-	import { replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import TicketCamera from '$lib/components/TicketCamera.svelte';
 	import { when } from '$lib/event-format.js';
 	let token = '', event, code = '', checking = false, pending, feedback, clearResult;
@@ -73,7 +73,7 @@
 		// A second invite pasted into this tab must not keep scanning for the first event.
 		const switchInvite = () => { if (location.hash) location.reload(); };
 		window.addEventListener('hashchange', switchInvite);
-		if (fragment) tick().then(() => replaceState('/check-in', {}));
+		if (fragment) tick().then(() => goto('/check-in', { shallow: true, replace: true }));
 		try {
 			if (fragment) sessionStorage.setItem(storageKey, fragment);
 			token = fragment || sessionStorage.getItem(storageKey);

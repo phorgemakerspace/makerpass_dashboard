@@ -52,7 +52,7 @@
 					{#each training.records.filter(r => r.member_id === selected) as record (record.requirement_id)}
 						{#key selected}<TrainingRecord {record} {member}/>{/key}
 					{/each}
-					<form method="POST" action="?/training" use:enhance={() => async ({ update }) => update({ reset: false })} class="row pt-3 border-t">
+					<form method="POST" action="?/training" {@attach enhance(() => async ({ update }) => update({ reset: false }))} class="row pt-3 border-t">
 						<input type="hidden" name="member" value={member.id}/>
 						<button class="secondary" name="operation" value="preview">{training.manual ? 'Check job logging' : 'Check QR eligibility'}</button>
 						<a class="textlink" href="/users/{member.id}">Member profile →</a>

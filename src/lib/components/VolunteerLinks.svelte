@@ -30,7 +30,7 @@
 <section class="panel stack">
 	<h2 class="subheading">Volunteer check-in</h2>
 	<p class="muted">Create a private scanner link for each volunteer. Anyone with the link can check in tickets for this event until it ends. No staff login required.</p>
-	<form method="POST" action="?/invite" use:enhance={submit} class="stack">
+	<form method="POST" action="?/invite" {@attach enhance(submit)} class="stack">
 		<label class="field">Volunteer or station
 			<input name="label" placeholder="e.g. Front entrance" maxlength="60" required />
 		</label>
@@ -55,7 +55,7 @@
 				<p class="font-medium break-words">{item.label}</p>
 				<p class="muted">#{item.id} · Expires {when(item.expires_at < data.event.ends_at ? item.expires_at : data.event.ends_at, data.timezone)}</p>
 			</div>
-			<form method="POST" action="?/revoke" use:enhance={submit}>
+			<form method="POST" action="?/revoke" {@attach enhance(submit)}>
 				<button class="caution" name="scanner" value={item.id} disabled={busy}>Revoke</button>
 			</form>
 		</div>

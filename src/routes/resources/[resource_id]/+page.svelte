@@ -259,9 +259,9 @@
 						Keep this key in the controller. Never display it in a QR code.
 					</div>
 				{/if}
-				<form method="POST" action="?/pair" use:enhance={({cancel}) => {
+				<form method="POST" action="?/pair" {@attach enhance(({cancel}) => {
 					if (data.paired && !confirm('Disconnect the current controller and replace its key?')) cancel();
-				}}>
+				})}>
 					<button class="secondary" disabled={!data.socket}>{data.paired ? 'Replace controller key' : 'Generate controller key'}</button>
 				</form>
 			</section>
@@ -576,14 +576,14 @@
 			<form 
 				method="POST" 
 				action="?/createMaintenanceInterval" 
-				use:enhance={({ formElement }) => {
+				{@attach enhance(({ formElement }) => {
 					return async ({ result, update }) => {
 						if (result.type === 'success') {
 							closeModals();
 						}
 						await update();
 					};
-				}}
+				})}
 			>
 				<h3 class="text-lg font-medium text-gray-900 mb-4">Add Maintenance Interval</h3>
 				
@@ -698,14 +698,14 @@
 			<form 
 				method="POST" 
 				action="?/updateMaintenanceInterval" 
-				use:enhance={({ formElement }) => {
+				{@attach enhance(({ formElement }) => {
 					return async ({ result, update }) => {
 						if (result.type === 'success') {
 							closeModals();
 						}
 						await update();
 					};
-				}}
+				})}
 			>
 				<input type="hidden" name="id" value={editingInterval.id} />
 				

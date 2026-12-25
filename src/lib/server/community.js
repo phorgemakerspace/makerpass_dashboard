@@ -18,7 +18,9 @@ export async function action(fn) {
 		console.error('Community operation failed', err.code || err.type || err.name);
 		return fail(502, { error: 'Could not confirm the result. Check the current status before retrying.' });
 	}
-	if (result?.location) redirect(303, result.location);
+	if (result?.location) {
+		redirect(303, result.location, { external: ['https://checkout.stripe.com', 'https://billing.stripe.com'] });
+	}
 	return result;
 }
 

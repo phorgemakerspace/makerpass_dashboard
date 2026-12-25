@@ -10,9 +10,12 @@
 	let manual = false;
 	let useCode = data.codeMode;
 
+	// Keep the return destination across code requests and failed sign-ins.
+	const signIn = enhance(() => ({ update }) => update({ navigate: false }));
+
 	// Support bookmarks to the former account section, including same-page links.
 	function followTicketBookmark() {
-		if (window.location.hash === '#tickets') goto('/community/tickets', { replaceState: true });
+		if (window.location.hash === '#tickets') goto('/community/tickets', { replace: true });
 	}
 	onMount(followTicketBookmark);
 </script>
@@ -26,7 +29,7 @@
 			<h1 class="heading">Sign in</h1>
 			<p class="muted">{data.display ? 'Signing in will automatically unlock the door or start your session if you have access and the code is still valid. Otherwise, scan the display again.' : 'Use the email on your membership or ticket. Guests are welcome.'}</p>
 			{#if !useCode && !form?.email}
-				<form class="stack" action="?/login" method="POST" use:enhance>
+				<form class="stack" action="?/login" method="POST" {@attach signIn}>
 					<input type="hidden" name="display" value={data.display || ''}/>
 					<input type="hidden" name="learn" value={data.learn || ''}/>
 					<input type="hidden" name="machine" value={data.machine || ''}/>
@@ -38,7 +41,7 @@
 				<button class="secondary" on:click={() => useCode=true}>Use a one-time code</button>
 				<p class="muted">Guests and members who forgot a password can use a code. Members can set a new password after signing in.</p>
 			{:else if !data.mail || form?.email || manual}
-				<form method="POST" action="?/verify" use:enhance class="stack">
+				<form method="POST" action="?/verify" {@attach signIn} class="stack">
 					<input type="hidden" name="display" value={data.display || ''}/>
 					<input type="hidden" name="learn" value={data.learn || ''}/>
 					<input type="hidden" name="machine" value={data.machine || ''}/>
@@ -53,7 +56,7 @@
 					{#if data.mail || form?.email}<button type="button" class="textlink" on:click={() => { form = null; manual = false; }}>{data.mail ? 'Request another code' : 'Use another email'}</button>{/if}
 				</form>
 			{:else}
-				<form method="POST" action="?/request" use:enhance class="stack">
+				<form method="POST" action="?/request" {@attach signIn} class="stack">
 					<label class="field">Email<input type="email" name="email" required autocomplete="email"/></label>
 					<button class="action">Email me a sign-in code</button>
 					<button type="button" class="textlink" on:click={() => manual = true}>I have a code</button>
@@ -95,7 +98,7 @@
 							</form>
 						{/if}
 						<details><summary>{data.member.hasPassword ? 'Change password' : 'Create password'}</summary>
-							<form method="POST" action="?/password" use:enhance class="stack mt-4">
+							<form method="POST" action="?/password" {@attach enhance()} class="stack mt-4">
 								<p class="muted">Set your password within ten minutes of signing in. Other sessions will be signed out.</p>
 								<input type="hidden" name="username" value={data.email} autocomplete="username"/>
 								<PasswordFields/>
@@ -103,7 +106,7 @@
 							</form>
 						</details>
 						<details><summary>Edit profile</summary>
-							<form method="POST" action="?/profile" use:enhance class="stack mt-4">
+							<form method="POST" action="?/profile" {@attach enhance()} class="stack mt-4">
 								<label class="field">Name<input name="name" value={data.member.name} maxlength="120" required/></label>
 								<label class="field">Address<textarea name="address" value={data.member.address || ''} maxlength="500"></textarea></label>
 								<button class="action">Save profile</button>
@@ -111,7 +114,7 @@
 						</details>
 					</section>
 				{/if}
-				<form id="notifications" class="panel stack" method="POST" action="?/consent" use:enhance>
+				<form id="notifications" class="panel stack" method="POST" action="?/consent" {@attach enhance()}>
 					<h2 class="subheading">Email notifications</h2>
 					<label class="muted"><input class="mr-2" type="checkbox" name="consent" value="yes" checked={data.subscribed}/>Email me news, events and upcoming classes.</label>
 					<p class="muted">You can change this anytime. Account and ticket emails are separate.</p>

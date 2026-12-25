@@ -1,6 +1,6 @@
 <script>
 	import { enhance } from '$app/forms';
-	import { invalidateAll, replaceState } from '$app/navigation';
+	import { refreshAll, goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { when } from '$lib/event-format.js';
 	export let data;
@@ -22,7 +22,7 @@
 		// Wait for SvelteKit to finish hydration before changing history or submitting.
 		queueMicrotask(() => {
 			const code = new URL(location.href).searchParams.get('code');
-			if (code) replaceState(location.pathname, {});
+			if (code) goto(location.pathname, { shallow: true, replace: true });
 			if (!scanForm) return;
 			const navigation = performance.getEntriesByType('navigation')[0];
 			if (code === data.code && window.top === window && document.visibilityState === 'visible' &&
@@ -33,7 +33,7 @@
 
 		const clock = setInterval(() => tick = Date.now(),500);
 		const poll = setInterval(() => {
-			if (running && !busy && document.visibilityState === 'visible') invalidateAll();
+			if (running && !busy && document.visibilityState === 'visible') refreshAll();
 		},5000);
 		return () => { clearInterval(clock); clearInterval(poll); };
 	});
@@ -44,8 +44,8 @@
 		return async ({result,update}) => {
 			try {
 				if (result.type === 'error') form = { error:'No confirmation received. Check the local controller.' };
-				else await update({reset:false});
-				if (result.type !== 'success') await invalidateAll();
+				else await update({ reset: false, navigate: false });
+				if (result.type !== 'success') await refreshAll();
 			} finally { busy = false; }
 		};
 	}
@@ -73,7 +73,7 @@
 				<p class="text-xs text-gray-300">Started {when(last.session_start,data.timezone)}</p>
 			</div>
 			{#if !data.online}<p class="problem">No connection. Verify the machine is off locally and contact staff. The session is still open.</p>{/if}
-			<form method="POST" use:enhance={submitAccess}>
+			<form method="POST" {@attach enhance(submitAccess)}>
 				<input type="hidden" name="session" value={last.id}/>
 				<button class="action w-full min-h-12" name="operation" value="stop" disabled={busy || !data.online}>End session</button>
 			</form>
@@ -102,7 +102,7 @@
 				<p class="problem">{data.decision.message}</p>
 			{/if}
 		{:else if data.code && !skipped && !form}
-			<form hidden method="POST" action="/use/{data.key}" bind:this={scanForm} use:enhance={submitAccess}>
+			<form hidden method="POST" action="/use/{data.key}" bind:this={scanForm} {@attach enhance(submitAccess)}>
 				<input type="hidden" name="code" value={data.code}/>
 				<input type="hidden" name="operation" value={machine ? 'start' : 'unlock'}/>
 			</form>

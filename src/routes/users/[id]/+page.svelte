@@ -94,7 +94,7 @@
 					</div>
 					<div class="p-6">
 						{#if editMode}
-							<form method="POST" action="?/updateUser" use:enhance class="space-y-4">
+							<form method="POST" action="?/updateUser" {@attach enhance()} class="space-y-4">
 								<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
 									<div>
 										<label for="name" class="block text-sm font-medium text-gray-700 mb-2">Name</label>
@@ -345,7 +345,7 @@
 				<section class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
 					<h3 class="font-semibold text-gray-900">Member record</h3>
 					{#if !data.user.archived_at}
-						<form method="POST" action="?/invite" use:enhance class="mt-3 pb-4 border-b">
+						<form method="POST" action="?/invite" {@attach enhance()} class="mt-3 pb-4 border-b">
 							<button class="secondary">Create sign-in code</button>
 							{#if form?.invite}
 								<p class="muted mt-2">Share only with {form.invite.email} via their verified inbox.</p>
@@ -356,7 +356,7 @@
 					<p class="text-sm text-gray-600 my-3">
 						Archiving blocks access and keeps this member’s history. Stripe billing continues until canceled separately.
 					</p>
-					<form method="POST" action="?/archive" use:enhance>
+					<form method="POST" action="?/archive" {@attach enhance()}>
 						<input type="hidden" name="archive" value={data.user.archived_at ? 'no' : 'yes'} />
 						<button class="text-sm font-medium text-blue-700 hover:underline">{data.user.archived_at ? 'Restore member' : 'Archive member'}</button>
 					</form>

@@ -58,7 +58,7 @@
 		</div>
 		{#if enabled}
 			<div class="flex flex-wrap items-center gap-3">
-				<form method="POST" action="?/billing" use:enhance={submit}>
+				<form method="POST" action="?/billing" {@attach enhance(submit)}>
 					<input type="hidden" name="operation" value="refresh" />
 					<Button size="small" type="submit" variant="secondary" disabled={busy}>{busy ? 'Updating…' : 'Refresh from Stripe'}</Button>
 				</form>
@@ -91,7 +91,7 @@
 		{/if}
 	{:else if enabled}
 		<p class="text-gray-600">Link a Stripe customer with this member’s email. QR access will then require an active or trialing subscription.</p>
-		<form method="POST" action="?/billing" use:enhance={submit} class="flex gap-2 flex-wrap">
+		<form method="POST" action="?/billing" {@attach enhance(submit)} class="flex gap-2 flex-wrap">
 			<input type="hidden" name="operation" value="link" />
 			<input name="customer" aria-label="Stripe customer ID" required placeholder="cus_…" class="flex-1 min-w-0 text-sm rounded-md border-gray-300" />
 			<Button type="submit" variant="secondary" disabled={busy}>{busy ? 'Linking…' : 'Link customer'}</Button>
@@ -107,7 +107,7 @@
 		<p class="text-sm font-semibold">{member.name} · {live ? 'Live transaction' : 'Test mode'}</p>
 		<p class="text-sm text-gray-600 break-all">{member.email} · {member.customer_id}</p>
 		<p class="mt-4 text-sm">{selection.description}</p>
-		<form method="POST" action="?/billing" use:enhance={submit} class="mt-6 flex justify-end gap-2">
+		<form method="POST" action="?/billing" {@attach enhance(submit)} class="mt-6 flex justify-end gap-2">
 			<input type="hidden" name="operation" value={selection.operation} />
 			<input type="hidden" name="customer" value={member.customer_id} />
 			<input type="hidden" name="target" value={selection.invoice?.id || member.subscription_id} />

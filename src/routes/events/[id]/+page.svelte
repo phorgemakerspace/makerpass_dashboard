@@ -28,7 +28,7 @@
 			<p class="muted mt-2">{when(event.starts_at, data.timezone)} · {event.location} · {price(event.price)}</p>
 		</div>
 		{#if event.status !== 'canceled'}
-			<form method="POST" action="?/status" use:enhance class="flex flex-wrap gap-2">
+			<form method="POST" action="?/status" {@attach enhance()} class="flex flex-wrap gap-2">
 				{#if event.status === 'published'}
 					<button class="secondary" name="status" value="closed">Close registration</button>
 				{:else}
@@ -66,7 +66,7 @@
 				<section class="panel stack">
 					<h2 class="subheading">Issue a ticket</h2>
 					{#if remaining(event) > 0}
-						<form action="?/issue" method="POST" use:enhance class="stack">
+						<form action="?/issue" method="POST" {@attach enhance()} class="stack">
 							<label class="field">Member
 								<select name="member" bind:value={member}>
 									<option value="">Guest</option>
@@ -104,15 +104,15 @@
 					<div class="flex gap-3 flex-wrap items-center">
 						{#if ticket.refunding}
 							<span class="tag">Refund pending</span>
-							<form method="POST" action="?/checkRefund" use:enhance>
+							<form method="POST" action="?/checkRefund" {@attach enhance()}>
 								<button class="secondary" name="code" value={ticket.code}>Check refund</button>
 							</form>
 						{:else if ticket.status === 'issued'}
 							<a class="textlink" target="_blank" href="/pass/{ticket.code}">Pass</a>
-							{#if data.mailReady}<form method="POST" action="?/send" use:enhance>
+							{#if data.mailReady}<form method="POST" action="?/send" {@attach enhance()}>
 								<button class="textlink" name="code" value={ticket.code}>Email ticket</button>
 							</form>{/if}
-							<form method="POST" action="?/scan" use:enhance>
+							<form method="POST" action="?/scan" {@attach enhance()}>
 								{#if ticket.checked_in_at}<input type="hidden" name="undo" value="yes"/>{/if}
 								<button class={ticket.checked_in_at ? 'secondary' : 'action'} name="code" value={ticket.code}>{ticket.checked_in_at ? 'Undo' : 'Check in'}</button>
 							</form>
@@ -124,7 +124,7 @@
 								</form>
 							{/if}
 						{:else if ticket.status === 'reserved'}
-							<form method="POST" action="?/reconcile" use:enhance><button name="code" value={ticket.code} class="secondary">Check payment</button></form>
+							<form method="POST" action="?/reconcile" {@attach enhance()}><button name="code" value={ticket.code} class="secondary">Check payment</button></form>
 						{/if}
 					</div>
 				</div>

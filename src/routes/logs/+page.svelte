@@ -27,7 +27,7 @@
 		if (limitFilter !== 50) searchParams.set('limit', limitFilter.toString());
 		
 		const queryString = searchParams.toString();
-		goto(`/logs${queryString ? '?' + queryString : ''}`, { replaceState: true });
+		goto(`/logs${queryString ? '?' + queryString : ''}`, { replace: true });
 	}
 
 	function clearFilters() {
@@ -36,7 +36,7 @@
 		startDateFilter = '';
 		endDateFilter = '';
 		limitFilter = 50;
-		goto('/logs', { replaceState: true });
+		goto('/logs', { replace: true });
 	}
 	
 	function exportLogs() {

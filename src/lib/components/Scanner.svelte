@@ -11,7 +11,7 @@
 </script>
 <div class="stack">
 	<TicketCamera onCode={submit} />
-	<form bind:this={form} method="POST" action="?/scan" use:enhance={() => async ({update}) => { code = ''; await update(); }} class="flex gap-2">
+	<form bind:this={form} method="POST" action="?/scan" {@attach enhance(() => async ({update}) => { code = ''; await update(); })} class="flex gap-2">
 		<input aria-label="Ticket code" placeholder="Scan or paste code" class="input !mt-0 flex-1" name="code" required bind:value={code}/>
 		<button class="action" type="submit">Check in</button>
 	</form>

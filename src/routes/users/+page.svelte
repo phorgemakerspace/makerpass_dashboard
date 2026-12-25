@@ -99,11 +99,11 @@
 				{#if !member.archived_at}
 					<div class="flex gap-2 flex-wrap col-span-2">
 						{#if member.approval_pending}
-							<form method="POST" action="?/approve" use:enhance>
+							<form method="POST" action="?/approve" {@attach enhance()}>
 								<button class="action text-xs" name="id" value={member.id} aria-label="Approve {member.name}">Approve</button>
 							</form>
 						{/if}
-						<form method="POST" action="?/toggleStatus" use:enhance>
+						<form method="POST" action="?/toggleStatus" {@attach enhance()}>
 							<input type="hidden" name="id" value={member.id} />
 							<input type="hidden" name="enabled" value={!member.enabled ? 'true' : 'false'} />
 							<button class="rounded-md border border-gray-300 text-xs px-2 py-1.5 font-medium hover:bg-gray-100"
@@ -127,7 +127,7 @@
 
 <!-- Add member Modal -->
 <Modal isOpen={showAddModal} title="Add member" on:close={closeAddModal}>
-	<form id="add-user-form" method="POST" action="?/create" use:enhance>
+	<form id="add-user-form" method="POST" action="?/create" {@attach enhance()}>
 		<div class="space-y-4">
 			{#if form?.error}<p class="text-sm text-red-700" role="alert">{form.error}</p>{/if}
 			<div>

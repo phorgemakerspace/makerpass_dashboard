@@ -1,7 +1,7 @@
 <script>
 	import { formatDateTimeShort } from '$lib/utils/datetime.js';
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { refreshAll } from '$app/navigation';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import Button from '$lib/components/Button.svelte';
@@ -72,7 +72,7 @@
 		});
 		
 		if (response.ok) {
-			invalidateAll();
+			refreshAll();
 		}
 	}
 
@@ -337,7 +337,7 @@
 
 <!-- Add Resource Modal -->
 <Modal isOpen={showAddModal} title="Add New Resource" on:close={closeModals}>
-	<form id="add-resource-form" method="POST" action="?/create" use:enhance on:submit={closeModals}>
+	<form id="add-resource-form" method="POST" action="?/create" {@attach enhance()} on:submit={closeModals}>
 		<div class="space-y-4">
 			<FormField
 				label="Name"
@@ -387,7 +387,7 @@
 <!-- Edit Resource Modal -->
 <Modal isOpen={showEditModal && editingResource} title="Edit Resource" on:close={closeModals}>
 	{#if editingResource}
-		<form id="edit-resource-form" method="POST" action="?/update" use:enhance on:submit={closeModals}>
+		<form id="edit-resource-form" method="POST" action="?/update" {@attach enhance()} on:submit={closeModals}>
 			<input type="hidden" name="id" value={editingResource.id} />
 			
 			<div class="space-y-4">

@@ -72,7 +72,7 @@
 				</div>
 			{/if}
 
-			<form method="POST" use:enhance class="space-y-6">
+			<form method="POST" {@attach enhance()} class="space-y-6">
 				<div>
 					<label for="username" class="block text-sm font-medium text-gray-700">
 						Username

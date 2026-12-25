@@ -5,7 +5,7 @@
 </script>
 
 <div class="stack">
-	<form class="panel stack" method="POST" action="?/onboarding" use:enhance>
+	<form class="panel stack" method="POST" action="?/onboarding" {@attach enhance()}>
 		<div>
 			<h2 class="subheading">Member onboarding</h2>
 			<p class="muted mt-2">When a new Stripe subscription becomes active or starts a trial, MakerPass invites the member to create a password when email delivery is configured.</p>

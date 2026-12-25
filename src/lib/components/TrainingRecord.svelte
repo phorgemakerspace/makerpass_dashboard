@@ -22,7 +22,7 @@
 	{#if record.signed_at}<p class="muted break-words">Verified by staff · {record.signed_at} UTC {record.note}</p>{/if}
 	{#if record.expires_at}<p class="muted">Expires {record.expires_at} UTC</p>{/if}
 	{#if !member.archived_at && (!record.completed_at || record.signoff_id)}
-		<form method="POST" action="?/training" use:enhance={confirmTraining} class="flex flex-wrap gap-2 items-end">
+		<form method="POST" action="?/training" {@attach enhance(confirmTraining)} class="flex flex-wrap gap-2 items-end">
 			<input type="hidden" name="member" value={member.id} />
 			<input type="hidden" name="machine" value={record.machine_key} />
 			<input type="hidden" name="requirement" value={record.requirement_id} />

@@ -1,6 +1,6 @@
 <script>
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { refreshAll } from '$app/navigation';
 	import Modal from './Modal.svelte';
 	import { accessLabel, billingLabel } from '$lib/membership.js';
 	import { downloadCsv } from '$lib/csv.js';
@@ -56,7 +56,7 @@
 				if (result.type === 'success') {
 					formElement.reset();
 					message = result.data.message;
-					await invalidateAll();
+					await refreshAll();
 				} else if (result.type === 'redirect') {
 					await update();
 				} else {
@@ -92,7 +92,7 @@
 			{/if}
 			<details>
 				<summary class="cursor-pointer text-sm font-medium">Record an email preference request</summary>
-				<form method="POST" action="?/consent" use:enhance={recordRequest} class="mt-3 stack gap-3">
+				<form method="POST" action="?/consent" {@attach enhance(recordRequest)} class="mt-3 stack gap-3">
 					<label class="field">Email address<input type="email" name="email" required maxlength="254"/></label>
 					<label class="muted"><input class="mr-2" type="checkbox" name="confirmed"/>I have an explicit request to opt in.</label>
 					<div class="flex gap-2">

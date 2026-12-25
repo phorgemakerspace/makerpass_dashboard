@@ -31,7 +31,7 @@
 				<details><summary class="muted">View text · {data.pending.find(p => p.waiver_id === w.id)?.n || 0} unsigned</summary>
 					<p class="whitespace-pre-wrap break-words mt-3">{w.body}</p>
 				</details>
-				<form method="POST" action="?/policy&tab=waivers" use:enhance={confirmPolicy} class="flex flex-wrap gap-2">
+				<form method="POST" action="?/policy&tab=waivers" {@attach enhance(confirmPolicy)} class="flex flex-wrap gap-2">
 					<input type="hidden" name="id" value={w.id}/>
 					<button class="secondary" name="policy" value={w.required ? 'optional' : 'required'}>{w.required ? 'Make optional' : 'Require for access'}</button>
 					<button class="secondary" type="button" on:click={() => editing = w}>Revise</button>
@@ -42,7 +42,7 @@
 	</div>
 	{#if editing}
 		{#key editing.id}
-			<form method="POST" action="?/publish&tab=waivers" use:enhance={save} class="panel stack">
+			<form method="POST" action="?/publish&tab=waivers" {@attach enhance(save)} class="panel stack">
 				<h2 class="subheading">{editing.id ? 'New revision' : 'Create waiver'}</h2>
 				<input type="hidden" name="previous" value={editing.id || ''}/>
 				<label class="field">Waiver title<input required name="title" maxlength="160" value={editing.title || ''}/></label>
