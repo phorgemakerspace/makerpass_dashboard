@@ -3,7 +3,7 @@ import { action } from '$lib/server/community.js';
 import { EventProblem } from '$lib/server/events.js';
 import { published, publish } from '$lib/server/waivers.js';
 import { template, saveWelcome, preview } from '$lib/server/welcome.js';
-import { gmailSettings, startGmail, finishGmail, disconnectGmail } from '$lib/server/gmail.js';
+import { gmailSettings, startGmail, finishGmail, disconnectGmail, setGmailSender } from '$lib/server/gmail.js';
 import { deliver, mailReady } from '$lib/server/mail.js';
 
 import { saveBranding, defaultColors } from '$lib/server/branding.js';
@@ -61,8 +61,14 @@ export const actions = {
 			return fail(502, { error: 'Could not connect Gmail. Check your Google web client, consent settings and server storage.' });
 		}
 	},
+	gmailSender: ({ request }) => action(async () => {
+		const data = await request.formData();
+		if (!setGmailSender(data.get('mailbox'), data.get('address'), data.get('name')))
+			throw new EventProblem('Check the sender name, email address and connected mailbox.');
+		return { message: 'Sender saved. Send a test and check the From address in Gmail.' };
+	}),
 	testGmail: async () => {
-		const email = gmailSettings().sender;
+		const email = gmailSettings().mailbox;
 		if (!email) return fail(400, { error: 'Connect Gmail first.' });
 		try {
 			await deliver(email, 'MakerPass delivery test', 'MakerPass can send email from this mailbox. This test contains no member data.');

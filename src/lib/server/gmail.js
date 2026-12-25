@@ -31,7 +31,11 @@ export function gmailSettings() {
 	const origin = process.env.ORIGIN;
 	const redirectUri = origin && /^https:\/\/[^/]+$/.test(origin) ? origin + '/gmail-callback.html' : null;
 	try {
-		return { redirectUri, sender: credentials()?.email || null };
+		const config = credentials();
+		return {
+			redirectUri, mailbox: config?.email || null,
+			sender: config?.from?.address || config?.email || null, senderName: config?.from?.name || ''
+		};
 	} catch {
 		return { redirectUri, sender: null, error: true };
 	}
@@ -89,6 +93,14 @@ export async function finishGmail(data, session) {
 	});
 	if (generation !== attempt || !profile.verified_email || !profile.email) return false;
 	const config = { client_id, client_secret, refresh_token: result.refresh_token, email: profile.email };
+	// Preserve sender preferences only when reauthorizing the same mailbox.
+	const saved = gmailSettings();
+	if (saved.mailbox === profile.email) config.from = { address: saved.sender, name: saved.senderName };
+	saveCredentials(config);
+	return true;
+}
+
+function saveCredentials(config) {
 	const path = credentialPath();
 	const temp = path + '.' + random();
 	try {
@@ -97,6 +109,18 @@ export async function finishGmail(data, session) {
 	} finally {
 		rmSync(temp, { force: true });
 	}
+}
+
+// Gmail's send-only permission doesn't allow reading the account's aliases.
+// Staff must verify the alias in Gmail before selecting it here.
+export function setGmailSender(mailbox, address, name) {
+	const config = credentials();
+	if (!config || config.email !== mailbox) return false;
+	if (typeof address !== 'string' || typeof name !== 'string' ||
+		address.length > 254 || name.length > 100 || /[\x00-\x1f\x7f]/.test(address + name)) return false;
+	address = address.trim() || config.email;
+	if (!/^[a-z0-9._%+'-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(address)) return false;
+	saveCredentials({ ...config, from: { address, name: name.trim() } });
 	return true;
 }
 
@@ -106,10 +130,13 @@ export function disconnectGmail() {
 }
 
 export async function sendGmail(message) {
-	const { email, client_id, client_secret, refresh_token } = credentials();
+	const { email, from, client_id, client_secret, refresh_token } = credentials();
 	const result = await token({ client_id, client_secret, refresh_token, grant_type: 'refresh_token' });
 	if (!result.access_token) throw new Error('Gmail authorization failed');
-	const mail = await mime.sendMail({ ...message, from: { address: email, name: '' } });
+	const mail = await mime.sendMail({
+		...message, from: from || { address: email, name: '' },
+		replyTo: from && from.address !== email ? from : undefined
+	});
 	return google('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
 		method: 'POST',
 		headers: { Authorization: 'Bearer ' + result.access_token, 'Content-Type': 'application/json' },

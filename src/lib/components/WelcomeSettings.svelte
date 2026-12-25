@@ -11,7 +11,17 @@
 		</div>
 		{#if data.gmail.error}<p class="notice">MakerPass couldn’t read the saved Gmail connection. Check server file permissions or reconnect.</p>{/if}
 		{#if data.gmail.sender}
-			<p class="muted break-words">Welcome emails, sign-in codes and tickets go out from <strong>{data.gmail.sender}</strong>. A test goes only to this mailbox.</p>
+			<p class="muted break-words">Welcome emails, sign-in codes and tickets go out from <strong>{data.gmail.senderName} {data.gmail.sender}</strong>. Tests go only to the connected mailbox, <strong>{data.gmail.mailbox}</strong>.</p>
+			<details>
+				<summary class="textlink cursor-pointer">Change sender</summary>
+				<form method="POST" action="?/gmailSender&tab=welcome" class="stack mt-4" {@attach enhance()}>
+					<input type="hidden" name="mailbox" value={data.gmail.mailbox}/>
+					<label class="field">Sender name<input name="name" maxlength="100" value={data.gmail.senderName}/></label>
+					<label class="field">From address<input type="email" name="address" maxlength="254" value={data.gmail.sender} placeholder={data.gmail.mailbox}/></label>
+					<p class="muted">Use a verified <a class="textlink" href="https://support.google.com/mail/answer/22370" target="_blank" rel="noreferrer">Send mail as</a> address from this Gmail account. Gmail may replace an unverified address. Replies go to the sender. Clear the address to use the connected mailbox.</p>
+					<button class="action self-start">Save sender</button>
+				</form>
+			</details>
 			<div class="flex flex-wrap gap-3">
 				<form method="POST" action="?/testGmail&tab=welcome" {@attach enhance()}>
 					<button class="action">Send test to myself</button>
