@@ -1,6 +1,7 @@
 <script>
 	import { enhance } from '$app/forms';
 	import EventForm from '$lib/components/EventForm.svelte';
+	import VolunteerLinks from '$lib/components/VolunteerLinks.svelte';
 	import Scanner from '$lib/components/Scanner.svelte';
 	import { when, price, remaining } from '$lib/event-format.js';
 	import { downloadCsv } from '$lib/csv.js';
@@ -61,6 +62,7 @@
 		<aside class="stack">
 			{#if ['published','closed'].includes(event.status)}
 				<div class="panel stack"><h2 class="subheading">Check-in</h2><Scanner /></div>
+				{#if data.canInvite}<VolunteerLinks {data} scanner={form?.scanner}/>{/if}
 				<section class="panel stack">
 					<h2 class="subheading">Issue a ticket</h2>
 					{#if remaining(event) > 0}

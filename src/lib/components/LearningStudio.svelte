@@ -35,6 +35,14 @@
 	$: progress = data.progress.filter(p => !filter || p.course === filter);
 	$: certificates = data.certificates.filter(c => !filter || c.course === filter);
 </script>
+{#snippet scores(p)}
+	{#each p.quiz_results as result}
+		<p class="muted break-words">Module {result.module} · {result.title || 'Quiz'} · {result.score}% · {result.attempts} {result.attempts === 1 ? 'attempt' : 'attempts'}</p>
+	{/each}
+	{#if p.score != null}
+		<p class="muted">Final quiz · {p.score}% · {p.attempts} {p.attempts === 1 ? 'attempt' : 'attempts'}</p>
+	{/if}
+{/snippet}
 <svelte:head><title>Learning studio | MakerPass</title></svelte:head>
 <div class="workspace">
 	<div class="row">
@@ -108,7 +116,7 @@
 				<input type="hidden" name="course" value={p.course}/>
 				<input type="hidden" name="revision" value={p.revision}/>
 				<div class="row"><h3 class="subheading">{p.name} · #{p.member_id}</h3><span class="tag">Awaiting sign-off</span></div>
-				<div><strong>{p.title}</strong><p class="muted">{p.done} lessons complete · {p.score == null ? 'No quiz' : p.score+'% on quiz'} · {p.updated_at} UTC</p></div>
+				<div><strong>{p.title}</strong><p class="muted">{p.done} lessons complete · {p.updated_at} UTC</p>{@render scores(p)}</div>
 				{#if p.feedback}<p class="muted">Previous feedback · {p.feedback}</p>{/if}
 				{#if p.member_id === actor.id}
 					<p class="muted">Another instructor must review your work.</p>
@@ -178,7 +186,8 @@
 					<div class="min-w-0 break-words">
 						<strong>{p.name} · #{p.member_id}</strong><p>{p.title}</p>
 						{#if tab === 'reports'}
-							<p class="muted">{p.done}/{p.total} lessons · {p.attempts ? p.score+'% · '+p.attempts+' quiz attempts' : 'No quiz attempts'} · {p.updated_at} UTC</p>
+							<p class="muted">{p.done}/{p.total} lessons · {p.updated_at} UTC</p>
+							{@render scores(p)}
 						{:else}
 							<p class="muted">{p.issuer || 'Imported'} · {p.completed_at} UTC · {p.expires_at ? 'Expires '+p.expires_at+' UTC' : 'No expiry'}</p>
 							<small class="text-gray-500 break-all">{p.certificate}</small>

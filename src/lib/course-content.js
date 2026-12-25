@@ -1,3 +1,5 @@
+import { answerIssues, fieldContent, newQuestion } from './quiz.js';
+
 // Shared by the editor, the learner view and server-side publication checks.
 export const limits = { modules: 30, lessons: 150, blocks: 60, questions: 100, characters: 500000 };
 export const textTypes = {
@@ -23,8 +25,23 @@ export function blankBlock(type) {
 	return Object.hasOwn(mediaTypes, type) ? { type, url: '', label: '' } : { type, text: '' };
 }
 
-export const blankLesson = () => ({ title: '', blocks: [blankBlock('text')] });
+export const blankLesson = () => ({
+	title: '', blocks: [{type:'page',doc:{type:'doc',content:[{type:'paragraph'}]}}]
+});
 export const blankModule = () => ({ title: '', lessons: [blankLesson()] });
+
+// Keep results attached to the same quiz when authors move or rename modules.
+export function quizId() {
+	return Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
+}
+
+export function moduleQuiz(passing = 80, questions = [newQuestion()]) {
+	return { id: quizId(), title: '', passing, questions };
+}
+
+export function questionCount({modules, quiz}) {
+	return modules.reduce((n, m) => n + (m.quiz?.questions.length || 0), quiz.length);
+}
 
 // Convert legacy lessons only in the editor’s copy.
 export function lessonBlocks(lesson) {
@@ -77,6 +94,23 @@ export function youtubeEmbed(value) {
 export function publishingIssues({ modules, quiz }) {
 	const issues = [];
 	const add = (target, where, message) => issues.push({ target, where, message });
+	function checkField(value, target, where) {
+		const {filled,media} = fieldContent(value);
+		for (const resource of media) {
+			if (!mediaSource(resource)) add(target, where, 'Choose a file or an HTTPS address for the embedded resource.');
+			if (resource.type === 'image' && !resource.alt.trim()) add(target, where, 'Describe the image for screen readers.');
+		}
+		return filled;
+	}
+	function checkQuestions(questions, target, label) {
+		questions.forEach((q, i) => {
+			const where = label + ' · Question ' + (i + 1);
+			if (!checkField(q.prompt,target,where)) add(target, where, 'Enter a question.');
+			q.choices?.forEach((choice,j) => checkField(choice,target,where+' · Answer '+(j+1)));
+			if (q.explanation) checkField(q.explanation,target,where+' · Explanation');
+			for (const issue of answerIssues(q)) add(target, where, issue);
+		});
+	}
 	if (!modules.length) add('details', 'Course', 'Add a module.');
 	modules.forEach((m, i) => {
 		const name = 'Module ' + (i + 1);
@@ -89,27 +123,31 @@ export function publishingIssues({ modules, quiz }) {
 			if (!blocks.length) add(lesson, where, 'Add lesson content.');
 			blocks.forEach((block, index) => {
 				const label = where + ' · Block ' + (index + 1);
-				if (Object.hasOwn(mediaTypes, block.type)) {
+				if (block.type === 'page') {
+					const filled = checkField(block,lesson,where);
+					if (!filled && blocks.length === 1) add(lesson, where, 'Add lesson content.');
+				} else if (Object.hasOwn(mediaTypes, block.type)) {
 					if (!mediaSource(block)) add(lesson, label, block.type === 'link' ? 'Enter an HTTPS address without credentials.' : 'Upload a file or enter an HTTPS address without credentials.');
 					if (block.type === 'image' && !block.alt.trim()) add(lesson, label, 'Describe the image for screen readers.');
 				} else if (!block.text.trim()) add(lesson, label, 'Fill in or remove this empty block.');
 			});
 		});
+		if (m.quiz) {
+			const label = name + ' quiz';
+			if (!m.quiz.questions.length) add(m.quiz, label, 'Add a question or remove this quiz.');
+			if (!Number.isInteger(m.quiz.passing) || m.quiz.passing < 0 || m.quiz.passing > 100)
+				add(m.quiz, label, 'Choose a completion rule and enter a valid pass mark.');
+			checkQuestions(m.quiz.questions, m.quiz, label);
+		}
 	});
-	quiz.forEach((q, i) => {
-		const where = 'Question ' + (i + 1);
-		const choices = q.choices.map(c => c.trim());
-		if (!q.prompt.trim()) add('quiz', where, 'Enter a question.');
-		if (choices.some(c => !c)) add('quiz', where, 'Fill in all answers.');
-		else if (new Set(choices).size !== choices.length) add('quiz', where, 'Use distinct answers.');
-		if (q.correct === null) add('quiz', where, 'Select the correct answer.');
-	});
+	checkQuestions(quiz, 'quiz', 'Final quiz');
 	return issues;
 }
 
 // Deleting the keyed answer must never silently make another answer correct.
 export function removeAnswer(q, index) {
 	q.choices.splice(index, 1);
-	if (q.correct === index) q.correct = null;
+	if (q.type === 'multiple') q.correct = q.correct.filter(i => i !== index).map(i => i > index ? i-1 : i);
+	else if (q.correct === index) q.correct = null;
 	else if (q.correct > index) q.correct--;
 }

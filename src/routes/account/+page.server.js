@@ -7,47 +7,30 @@ import { needsWaiver } from '$lib/access.js';
 import { fail, redirect } from '@sveltejs/kit';
 import { getDb, adminDb, permissionDb } from '$lib/database.js';
 import { logActivity } from '$lib/server/members.js';
-import { action, paidCheckout } from '$lib/server/community.js';
+import { authenticated, paidCheckout } from '$lib/server/community.js';
 import { getStripeClient } from '$lib/server/stripe.js';
 import { setConsent } from '$lib/server/notifications.js';
 import { mailReady } from '$lib/server/mail.js';
 import { portalSession, requestCode, verifyCode, signOut, setPortalCookie } from '$lib/server/portal.js';
-import { attendeeTickets, EventProblem, voidTicket } from '$lib/server/events.js';
-import { settleCheckout } from '$lib/server/checkout.js';
+import { EventProblem } from '$lib/server/events.js';
 import { accessLabel, billingLabel } from '$lib/membership.js';
 
 const normalize = data => String(data.get('email') || '').trim().toLowerCase();
 const canRestart = member => Boolean(process.env.MEMBERSHIP_PRICE_ID && member?.customer_id &&
 	['none','canceled','incomplete_expired'].includes(member.subscription_status));
-function ownTicket(session, id) {
-	const ticket = attendeeTickets(session.email, session.member?.id ?? null).find(t => t.id === id);
-	if (!ticket) throw new EventProblem('Ticket unavailable.');
-	return ticket;
-}
-function authenticated(fn) {
-	return ({ cookies, request, url }) => action(async () => {
-		const data = await request.formData();
-		const session = portalSession(cookies);
-		if (!session) throw new EventProblem('Sign in again to continue.');
-		return fn(session, data, url);
-	});
-}
 
-export async function load({ cookies, url }) {
+export function load({ cookies, url }) {
+	// Older ticket checkout sessions still return to the account URL.
+	const checkout = url.searchParams.get('checkout');
+	if (checkout) redirect(303, '/community/tickets?checkout=' + encodeURIComponent(checkout));
 	const session = portalSession(cookies);
-	const event = Number(url.searchParams.get('event')) || null;
+	const target = url.searchParams.get('event');
+	const event = target === 'tickets' ? target : Number(target) || null;
+	if (session && event === 'tickets') redirect(303, '/community/tickets');
 	if (!session) return { event, display:url.searchParams.get('display'), learn:url.searchParams.get('learn'), codeMode: url.searchParams.get('code') === '1', machine: url.searchParams.get('machine'), mail: mailReady() };
 	const { member, email } = session;
 	const onboarding = member && onboardingStatus(member.id);
 	const stripe = getStripeClient();
-	let tickets = attendeeTickets(email, member?.id ?? null);
-	const checkout = url.searchParams.get('checkout');
-	if (stripe && checkout && tickets.some(t => t.status === 'reserved' && t.checkout_id === checkout)) {
-		try {
-			await settleCheckout(await stripe.checkout.sessions.retrieve(checkout));
-			tickets = attendeeTickets(email, member?.id ?? null);
-		} catch { /* The signed webhook can still fulfill the order. */ }
-	}
 	return {
 		email, onboarding, timezone: adminDb.getTimezone(),
 		activeSessions:member && getDb().prepare(`SELECT r.name,r.resource_id,l.session_start FROM access_logs l
@@ -61,9 +44,7 @@ export async function load({ cookies, url }) {
 			access: accessLabel({ ...member, ...onboarding, qr_assigned: permissionDb.hasQrAccess(member.id), needs_waiver: needsWaiver(member.id) }), periodEnd: member.subscription_expires, ending: member.cancel_at_period_end,
 			linked: !!(stripe && member.customer_id), restart: canRestart(member) && !!paidCheckout()
 		},
-		subscribed: !!getDb().prepare('SELECT 1 FROM subscriptions WHERE email=? AND enabled=1').get(email),
-		tickets: tickets.filter(t => t.status !== 'void').map(({id, title, checked_in_at, code, price, starts_at, status, refunding}) =>
-			({id, title, checked_in_at, code, price, starts_at, status: refunding ? "Refund pending" : status, upcoming: starts_at > new Date().toISOString()}))
+		subscribed: !!getDb().prepare('SELECT 1 FROM subscriptions WHERE email=? AND enabled=1').get(email)
 	};
 }
 
@@ -79,6 +60,7 @@ function finishLogin(cookies,url,token,data) {
 	if (/^[a-z0-9_-]{1,64}$/i.test(machine)) redirect(303, '/job/' + machine);
 	const learn = String(data.get('learn') || '');
 	if (/^[a-z0-9_-]{1,80}$/.test(learn)) redirect(303,learn === 'catalog' ? '/learning' : '/learning/'+learn);
+	if (data.get('event') === 'tickets') redirect(303, '/community/tickets');
 	const event = Number(data.get('event'));
 	redirect(303, Number.isSafeInteger(event) && event > 0 ? '/community/' + event : '/account');
 }
@@ -138,21 +120,6 @@ export const actions = {
 			logActivity(member.id, 'Profile updated', 'Member self-service');
 		})();
 		return { message: 'Profile updated.' };
-	}),
-	cancel: authenticated((session, data) => {
-		const ticket = ownTicket(session, Number(data.get('id')));
-		if (ticket.starts_at <= new Date().toISOString()) throw new EventProblem('Registration has ended.');
-		voidTicket(ticket.event_id, ticket.code);
-		return { message: 'Registration canceled.' };
-	}),
-	resume: authenticated(async (session, data) => {
-		const ticket = ownTicket(session, Number(data.get('id')));
-		const stripe = getStripeClient();
-		if (!stripe || ticket.status !== 'reserved' || !ticket.checkout_id) throw new EventProblem('Payment unavailable.');
-		const checkout = await stripe.checkout.sessions.retrieve(ticket.checkout_id);
-		if (checkout.status === 'open') return { location: checkout.url };
-		await settleCheckout(checkout);
-		return { message: 'Payment status refreshed.' };
 	}),
 	billing: authenticated(async ({ member, email }, data, url) => {
 		const stripe = getStripeClient();

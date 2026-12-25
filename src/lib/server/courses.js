@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { feedbackOptions, fieldContent, questionTypes, quizField } from '../quiz.js';
+import { TableMap } from 'prosemirror-tables';
+import { mediaLayout, pageSchema, tableLimits, upgradePage, validCell } from '../lesson-page.js';
 import { blankModule, limits, mediaTypes, textTypes, publishingIssues, validResource } from '../course-content.js';
 import { getDb } from '../database.js';
 import { EventProblem } from './events.js';
@@ -39,9 +42,53 @@ function resourceUrl(value) {
 	return url;
 }
 
+function parsePage(raw, key, files) {
+	function validate(node, depth) {
+		check(depth <= 20 && node && typeof node.type === 'string' && Object.hasOwn(pageSchema.nodes,node.type),
+			'Check the lesson page structure and list nesting.');
+		if (node.type === 'media') {
+			const resource = node.attrs?.resource;
+			check(['image','video','link'].includes(resource?.type), 'Choose a supported page resource.');
+			node.attrs = {resource:parseBlock(resource,key,files)};
+		}
+		if (node.type === 'table_cell' || node.type === 'table_header') {
+			check(validCell(node.attrs ?? {}), 'Check the table cell spans and column widths.');
+		}
+		if (node.marks !== undefined) {
+			check(Array.isArray(node.marks), 'Check the lesson text styles.');
+			for (const mark of node.marks) {
+				check(typeof mark?.type === 'string' && Object.hasOwn(pageSchema.marks,mark.type), 'Check the lesson text styles.');
+				if (mark.type === 'link') check(resourceUrl(mark.attrs?.href), 'Enter an HTTPS link.');
+			}
+		}
+		if (node.content !== undefined) {
+			check(Array.isArray(node.content), 'Check the lesson page content.');
+			for (const child of node.content) validate(child,depth+1);
+		}
+	}
+	check(raw?.type === 'doc', 'Check the lesson page.');
+	validate(raw,0);
+	try {
+		const doc = pageSchema.nodeFromJSON(upgradePage(raw));
+		doc.check();
+		doc.descendants(node => {
+			if (node.type !== pageSchema.nodes.table) return;
+			// Bound the grid before allocating the map, including merged cells.
+			let area = 0;
+			node.forEach(row => row.forEach(cell => area += cell.attrs.colspan * cell.attrs.rowspan));
+			if (node.childCount > tableLimits.rows || area > node.childCount * tableLimits.columns)
+				throw new Error();
+			const map = TableMap.get(node);
+			if (!map.width || map.width > tableLimits.columns || map.problems) throw new Error();
+		});
+		return { type:'page', doc:doc.toJSON() };
+	} catch { throw new EventProblem('Check the lesson page formatting.'); }
+}
+
 function parseBlock(block, key, files) {
 	const type = block?.type;
 	check(typeof type === 'string', 'Choose a block type.');
+	if (type === 'page') return parsePage(block.doc,key,files);
 	if (Object.hasOwn(textTypes, type)) {
 		return { type, text: string(block.text, type === 'heading' ? 200 : 30000) };
 	}
@@ -54,7 +101,62 @@ function parseBlock(block, key, files) {
 		files.add(block.file);
 	}
 	if (type === 'image') result.alt = string(block.alt, 500);
+	if ((type === 'image' || type === 'video') &&
+		(block.width !== undefined || block.align !== undefined || block.wrap !== undefined)) {
+		const layout = mediaLayout(block);
+		check(Object.entries(layout).every(([k,v]) => block[k] === undefined || block[k] === v),
+			'Check the media width, alignment and text wrapping.');
+		Object.assign(result,layout);
+	}
 	return result;
+}
+
+function parseQuizField(value, limit, key, files) {
+	if (value?.type !== 'page') return string(value,limit);
+	const {doc} = parsePage(value.doc,key,files);
+	const field = quizField(doc);
+	if (typeof field === 'string') return string(field,limit);
+	const {text,filled} = fieldContent(field);
+	check(text.trim().length <= limit, 'Keep this quiz field under '+limit+' characters.');
+	return filled ? field : '';
+}
+
+function parseQuestion(q, key, files) {
+	const type = q?.type === undefined ? 'single' : q.type;
+	check(typeof type === 'string' && Object.hasOwn(questionTypes,type), 'Choose a supported question type.');
+	const prompt = parseQuizField(q?.prompt,1000,key,files);
+	const { correct } = q;
+	if (type === 'short') {
+		check(Array.isArray(correct) && correct.length >= 1 && correct.length <= 10 &&
+			(q.caseSensitive === undefined || typeof q.caseSensitive === 'boolean'), 'Use 1–10 accepted answers.');
+		return { type, prompt, correct: correct.map(c => string(c,500)), caseSensitive: !!q.caseSensitive };
+	}
+	if (type === 'numeric') {
+		const tolerance = q.tolerance === undefined ? 0 : q.tolerance;
+		check((correct === null || Number.isFinite(correct)) &&
+			(tolerance === null || (Number.isFinite(tolerance) && tolerance >= 0)), 'Check the number and tolerance.');
+		return { type, prompt, correct, tolerance };
+	}
+	const choices = type === 'boolean' ? ['True','False'] : q.choices;
+	check(Array.isArray(choices) && choices.length >= 2 && choices.length <= 6, 'Use 2–6 choices.');
+	const validIndex = i => Number.isInteger(i) && i >= 0 && i < choices.length;
+	if (type === 'multiple') {
+		check(Array.isArray(correct) && correct.length <= choices.length && correct.every(validIndex) &&
+			new Set(correct).size === correct.length, 'Select valid, distinct answers.');
+	} else check(correct === null || validIndex(correct), 'Choose one correct answer.');
+	const question = { prompt, choices: choices.map(c => parseQuizField(c,500,key,files)), correct };
+	return type === 'single' ? question : { type, ...question };
+}
+
+function feedbackSettings(settings) {
+	if (settings === undefined) return {};
+	check(settings && typeof settings === 'object' && !Array.isArray(settings), 'Check the quiz feedback settings.');
+	const feedback = {};
+	for (const key of Object.keys(feedbackOptions)) {
+		check(settings[key] === undefined || typeof settings[key] === 'boolean', 'Check the quiz feedback settings.');
+		if (settings[key]) feedback[key] = true;
+	}
+	return Object.keys(feedback).length ? { feedback } : {};
 }
 
 // Reconstruct a bounded document, including the answer key, before accepting any edits.
@@ -62,8 +164,21 @@ function parseContent(raw, publish, key, files) {
 	check(typeof raw === 'string' && raw.length <= limits.characters, 'Keep the course under 500,000 characters.');
 	let parsed;
 	try { parsed = JSON.parse(raw); } catch { throw new EventProblem('Invalid course content.'); }
-	check(Array.isArray(parsed?.modules) && parsed.modules.length <= limits.modules &&
-		Array.isArray(parsed.quiz) && parsed.quiz.length <= limits.questions, 'Use up to 30 modules and 100 questions.');
+	check(Array.isArray(parsed?.modules) && parsed.modules.length <= limits.modules, 'Use up to 30 modules.');
+	const ids = new Set();
+	let questions = 0;
+	function parseQuestions(items) {
+		check(Array.isArray(items) && questions + items.length <= limits.questions, 'Use up to 100 questions across all quizzes.');
+		questions += items.length;
+		return items.map(item => {
+			const q = parseQuestion(item,key,files);
+			if (item.explanation !== undefined) {
+				const explanation = parseQuizField(item.explanation,3000,key,files);
+				if (explanation) q.explanation = explanation;
+			}
+			return q;
+		});
+	}
 	let count = 0;
 	const modules = parsed.modules.map(m => {
 		check(Array.isArray(m?.lessons), 'Check the lessons in each module.');
@@ -79,19 +194,19 @@ function parseContent(raw, publish, key, files) {
 			check(typeof l.media === 'string' && Object.hasOwn(mediaTypes, l.media), 'Check the media type.');
 			return { title, body: string(l.body, 30000), url: resourceUrl(l.url), media: l.media };
 		});
-		return { title, lessons };
+		if (m.quiz === undefined) return { title, lessons };
+		const { id, passing } = m.quiz ?? {};
+		check(typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) && !ids.has(id), 'Each module quiz needs a unique ID.');
+		ids.add(id);
+		check(Number.isInteger(passing) && passing >= 0 && passing <= 100, 'Choose a valid module quiz pass mark.');
+		return { title, lessons, quiz: { id, title: string(m.quiz.title, 140), passing, questions: parseQuestions(m.quiz.questions), ...feedbackSettings(m.quiz.feedback) } };
 	});
-	const quiz = parsed.quiz.map(q => {
-		check(Array.isArray(q?.choices) && q.choices.length >= 2 && q.choices.length <= 6 &&
-			(q.correct === null || (Number.isInteger(q.correct) && q.correct >= 0 && q.correct < q.choices.length)),
-			'Use 2–6 choices and one correct answer for each question.');
-		return { prompt: string(q.prompt, 1000), choices: q.choices.map(c => string(c, 500)), correct: q.correct };
-	});
+	const quiz = parseQuestions(parsed.quiz);
 	if (publish) {
 		const [issue] = publishingIssues({ modules, quiz });
 		if (issue) throw new EventProblem(issue.where + ' · ' + issue.message);
 	}
-	const content = JSON.stringify({ modules, quiz });
+	const content = JSON.stringify({ modules, quiz, ...feedbackSettings(parsed.feedback) });
 	check(content.length <= limits.characters, 'Keep the course under 500,000 characters.');
 	return content;
 }
@@ -125,18 +240,41 @@ export function editorCourse(actor, key) {
 	return { ...course, hasEdits: !!edit, content: JSON.parse(course.content) };
 }
 
-function applyUpdate(db, key, content, practical, recertify, actor) {
+function applyUpdate(db, key, content, practical, passing, recertify, actor) {
 	// Invalidate stale lesson/quiz submissions and pending review forms even for
 	// routine edits. Preserve the learner's position where it still exists.
 	const { modules, quiz } = JSON.parse(content);
 	const total = modules.reduce((sum,m) => sum + m.lessons.length, 0);
 	if (!recertify) {
-		// A learner at a removed quiz (or review) must have a way to finish.
-		db.prepare(`UPDATE course_progress SET revision=revision+1,
-			done=CASE WHEN state='certified' THEN min(done,?)
-				WHEN state!='studying' AND ? THEN ? ELSE min(done,?) END,
-			state=CASE WHEN state IN ('pending','returned') AND NOT ? THEN 'studying' ELSE state END
-			WHERE course=?`).run(total, practical, total, quiz.length ? total : total-1, practical, key);
+		const live = db.prepare('SELECT content,passing FROM courses WHERE course=?').get(key);
+		const previous = JSON.parse(live.content);
+		// Feedback-only edits never change grading or reset attempts.
+		const graded = questions => JSON.stringify(questions.map(({ explanation, ...question }) => question));
+		const finalChanged = passing !== live.passing || graded(previous.quiz) !== graded(quiz);
+		const oldQuizzes = new Map(previous.modules.filter(m => m.quiz).map(m => [m.quiz.id,m.quiz]));
+		const quizzes = modules.map(m => m.quiz).filter(Boolean);
+		const retained = quizzes.filter(q => {
+			const old = oldQuizzes.get(q.id);
+			return old && old.passing === q.passing && graded(old.questions) === graded(q.questions);
+		});
+		const update = db.prepare(`UPDATE course_progress SET revision=revision+1,done=?,state=?,module_results=?,score=?,attempts=?
+			WHERE course=? AND member_id=?`);
+		for (const p of db.prepare('SELECT * FROM course_progress WHERE course=?').all(key)) {
+			if (p.state !== 'certified' && !practical) p.state = 'studying';
+			p.done = ['pending','returned'].includes(p.state) ? total : Math.min(p.done,total);
+			if (p.state === 'studying') {
+				const results = JSON.parse(p.module_results);
+				const kept = Object.fromEntries(retained.filter(q => results[q.id]).map(q => [q.id,results[q.id]]));
+				if (finalChanged) {
+					p.score = null;
+					p.attempts = 0;
+				}
+				// Removing the last assessment must leave a step the learner can submit.
+				if (p.done === total && !quiz.length && quizzes.every(q => kept[q.id]?.complete)) p.done--;
+				p.module_results = JSON.stringify(kept);
+			}
+			update.run(p.done,p.state,p.module_results,p.score,p.attempts,key,p.member_id);
+		}
 		return;
 	}
 	const affected = db.prepare(`SELECT member_id FROM certification_status WHERE course=? AND validity='Valid'
@@ -153,7 +291,7 @@ function applyUpdate(db, key, content, practical, recertify, actor) {
 	// expired status enables the existing Start retraining workflow.
 	db.prepare(`UPDATE course_progress SET revision=revision+1, updated_at=CURRENT_TIMESTAMP,
 		state=CASE WHEN state='certified' THEN 'certified' ELSE 'studying' END,
-		done=0,attempts=0,score=NULL,feedback=NULL WHERE course=?`).run(key);
+		done=0,attempts=0,score=NULL,module_results='{}',feedback=NULL WHERE course=?`).run(key);
 }
 
 export function saveCourse(actor, key, form) {
@@ -212,11 +350,11 @@ function writeCourse(db, actor, key, form) {
 		db.prepare('UPDATE courses SET revision=?,updated_at=CURRENT_TIMESTAMP WHERE course=?').run(revision,key);
 		return { revision, message: 'Changes saved privately.' };
 	}
+	if (live) applyUpdate(db,key,content,practical,passing,recertify,actor);
 	db.prepare(`UPDATE courses SET title=?,summary=?,content=?,passing=?,practical=?,valid_days=?,status=?,
 		revision=?,updated_at=CURRENT_TIMESTAMP WHERE course=?`)
 		.run(title,summary,content,passing,practical,days,publish ? 'published' : 'draft',revision,key);
 	if (live) {
-		applyUpdate(db,key,content,practical,recertify,actor);
 		db.prepare('UPDATE machine_requirements SET title=? WHERE course=?').run(title,key);
 		db.prepare('DELETE FROM course_edits WHERE course=?').run(key);
 		return { revision, message: recertify ? 'Changes published. Recertification is required.' : 'Changes published. Existing certifications are unchanged.' };
@@ -239,10 +377,15 @@ export function studio(actor) {
 	const people = review ? db.prepare(`SELECT u.id,u.name,u.enabled,${actor.admin ? 'u.email,r.creator,r.instructor' : 'NULL AS email'} FROM users u
 		LEFT JOIN learning_roles r ON r.member_id=u.id WHERE u.archived_at IS NULL ORDER BY u.name`).all() : [];
 	const progress = review ? db.prepare(`SELECT p.*,u.name,c.title,c.status,cs.validity,
+		(SELECT json_group_array(json_object('module',m.key+1,'title',json_extract(m.value,'$.quiz.title'),
+			'score',json_extract(r.value,'$.score'),'attempts',json_extract(r.value,'$.attempts')))
+			FROM json_each(c.content,'$.modules') m JOIN json_each(p.module_results) r
+			ON r.key=json_extract(m.value,'$.quiz.id')) quiz_results,
 		(SELECT sum(json_array_length(value,'$.lessons')) FROM json_each(c.content,'$.modules')) total
 		FROM course_progress p JOIN users u ON u.id=p.member_id JOIN courses c USING(course)
 		LEFT JOIN certification_status cs ON cs.course=p.course AND cs.member_id=p.member_id
-		WHERE u.archived_at IS NULL ORDER BY p.updated_at DESC`).all() : [];
+		WHERE u.archived_at IS NULL ORDER BY p.updated_at DESC`).all()
+		.map(({module_results, quiz_results, ...p}) => ({ ...p, quiz_results: JSON.parse(quiz_results) })) : [];
 	const certificates = review ? db.prepare(`SELECT c.*,u.name FROM certification_status c JOIN users u ON u.id=c.member_id
 		WHERE u.archived_at IS NULL ORDER BY c.completed_at DESC`).all() : [];
 	const machines = actor.admin ? db.prepare(`SELECT q.course,r.name,r.resource_id FROM machine_requirements q

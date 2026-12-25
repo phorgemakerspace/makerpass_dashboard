@@ -1,3 +1,4 @@
+import { portalSession } from './portal.js';
 import { fail, redirect } from '@sveltejs/kit';
 import { EventProblem } from './events.js';
 import { getStripeClient } from './stripe.js';
@@ -19,4 +20,13 @@ export async function action(fn) {
 	}
 	if (result?.location) redirect(303, result.location);
 	return result;
+}
+
+export function authenticated(fn) {
+	return ({ cookies, request, url }) => action(async () => {
+		const data = await request.formData();
+		const session = portalSession(cookies);
+		if (!session) throw new EventProblem('Sign in again to continue.');
+		return fn(session, data, url);
+	});
 }

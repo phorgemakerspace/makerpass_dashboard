@@ -63,15 +63,22 @@ The profile shows subscription invoices from the 20 most recent customer invoice
 
 Checkout holds a seat for about 31 minutes. The verified return and signed webhook both validate the same payment and issue a single pass. Expiration releases the hold. Use **Check payment** on a pending seat if a webhook was missed. Sales reflect face value of issued tickets. Reconcile fees, partial refunds, disputes and pending refunds in Stripe. Test purchase, expiry, refund and re-entry in Stripe test mode before moving paid events. Existing Ticket Tailor events and tickets are separate.
 
+### Volunteer check-in
+
+1. In **Events**, open a published event or one with registration closed. Under **Volunteer check-in**, enter a name or station and select **Create scanner link**. Make one link per volunteer. Share the link privately or have them scan the invitation QR with their phone. The invitation is displayed once.
+2. On their own phone, volunteers open the link and tap **Start camera**. Use a phone-accessible HTTPS site. The loopback demo works on the computer running it. The camera stays open between tickets. Allow the result to appear before presenting the next pass. Use the printed code for manual entry.
+3. A green result confirms attendance. For a duplicate, invalid ticket or uncertain network result, have staff check the roster. Only staff can undo check-ins. A volunteer sees the event, totals and a successful attendee’s name. The roster records the scanner number as the check-in source.
+4. **Finish check-in** clears access in that tab. Anyone holding the invitation can reopen it until the event ends or staff select **Revoke**. Revoke lost links immediately. The original expiry stays in effect if the event is extended. No employee password or external scanner token is needed.
+
 ## Member self-service and email
 
-- **Members** has filters for renewals within 30 days and scheduled endings. Members sign in at `/account` to update name and address, see access and subscription status, manage ticket registrations and choose email notification preferences. Staff retain control of member email, permissions and holds.
+- **Members** has filters for renewals within 30 days and scheduled endings. Members sign in at `/account` to update name and address, see access and subscription status, and choose email notification preferences. **Events** opens the calendar at `/community`. **My tickets** opens `/community/tickets` for passes, pending payments, free cancellations and attendance history. Staff retain control of member email, permissions and holds.
 - For linked customers, enable the [Stripe customer portal](https://docs.stripe.com/customer-management) and configure its permitted actions. Billing requires a unique customer link with a matching email. To offer a restart for lapsed members, set `MEMBERSHIP_PRICE_ID` to the Stripe recurring price ID. Checkout checks for existing subscriptions. Webhooks update the local membership.
 - **Manual Gmail** is the default. Use **Create sign-in code** in a member profile and send the generated text only to the address on record. Codes expire in ten minutes and work once. Without SMTP, guests may register directly with an unverified email and should save their pass immediately. Staff can recover the pass from the roster. Verify identity before sharing it.
 - **Members → Export lists** downloads the filtered member roster as a CSV for staff. This includes the notification preference and can include people who opted out. Use **Archived** for archived members.
 - **Copy for Gmail Bcc** and **Download email CSV** fetch all addresses currently opted in to news, events and classes, including guests, independent of roster filters. Fetch a fresh list before each mailing, use Bcc, keep exports private and tell people how to opt out. Staff can record replies under **Record an email preference request**. Members can change their own preference in **My account**. Membership, attendance and Stripe payments never opt people in.
 - MakerPass no longer drafts or sends bulk mail. Historical campaign records remain in existing databases, queued campaigns stay inactive and earlier unsubscribe links still work.
-- For automatic delivery set `SMTP_URL` (e.g. `smtps://USER:URL_ENCODED_PASSWORD@smtp.example.org:465`), `MAIL_FROM` and the public `ORIGIN` without a trailing slash. Store secrets outside Git. With mail configured, public registration requires member password or email code sign-in, and online bookings trigger a ticket email. If delivery fails, the ticket remains accessible through My account. Staff can email or resend a ticket from the roster.
+- For automatic delivery set `SMTP_URL` (e.g. `smtps://USER:URL_ENCODED_PASSWORD@smtp.example.org:465`), `MAIL_FROM` and the public `ORIGIN` without a trailing slash. Store secrets outside Git. With mail configured, public registration requires member password or email code sign-in, and online bookings trigger a ticket email. If delivery fails, the ticket remains accessible through My tickets. Staff can email or resend a ticket from the roster.
 
 ## Access and integrations
 
@@ -149,11 +156,18 @@ Learning runs in the dashboard process and shares the member session. Back up it
 - **Content creator** can create, edit, preview and duplicate their own drafts. Only administrators can publish, edit a published course, archive or restore.
 - **Instructor** can see progress, review demonstrations, return feedback, approve and record equivalent training. Instructors cannot certify themselves in the member studio. These roles can be combined.
 
-Choose **New course** in the studio. Enter the title, description and certification rules, then use **Course outline** to edit one module or lesson at a time. The arrows reorder items. **Duplicate** copies a module, lesson, block or question. Change a lesson’s **Module** to move it to the end of another module.
+Choose **New course** in the studio. Enter the title, description and certification rules, then use **Course outline** to edit one module or lesson at a time. The arrows reorder items. **Duplicate** copies a module, lesson or question. Change a lesson’s **Module** to move it to the end of another module.
 
-Add text, headings, lists, numbered steps, notes and safety warnings in the order learners should see them. Use the text toolbar for bold, italic and code. Enter one list item per line. Add an **Image**, **Video** or **Document** block and choose a file or enter an HTTPS link. Use descriptive link text, alt text for images and captioned videos. Replace or remove an upload in the same block.
+Write the entire page in **Lesson page**. Choose a paragraph style for headings and subheadings. Use the toolbar to format selections, create bulleted or numbered lists, insert dividers, link selected text or undo an edit.
 
-For YouTube, add a **Video** block and paste the HTTPS video URL into **YouTube or video URL**. Watch, share, Shorts, live and embed links display a [privacy-enhanced YouTube player](https://support.google.com/youtube/answer/171780?hl=en) in preview and lessons. The player honors start times such as `?t=1m30s`. Check playback in **Preview course**. A separate link opens YouTube if the owner disables embedding. MakerPass stores the URL without downloading the video.
+- **Note** and **Safety warning** wrap the current paragraph, list or selection. Inside either one you can add headings, multiple paragraphs, lists, media and tables. Click the active button again to remove the box and keep its contents.
+- **Image** and **Video** insert a file or HTTPS resource at the cursor. Drag the side handle to resize, or click the media to set the width (10–100% of the available space) and align it left, center or right. Left and right images can wrap the following text at widths up to 80%. On narrow screens the text moves below the image. Use descriptive link text, alt text for images and captioned videos.
+- **Table** lets you choose rows, columns and an optional header row. Inside a table, use **Rows**, **Columns** and **Cells** to insert or remove rows and columns, change headers, or merge and split selected cells. Drag a column border to resize it. Tab and Shift+Tab move between cells.
+- Choose **Continue below** or press Ctrl+Enter (Cmd+Enter on Mac) to write after a table, note or warning.
+
+Paste a single YouTube link directly into the page or use **Video**. Watch, share, Shorts, live and embed links display a [privacy-enhanced YouTube player](https://support.google.com/youtube/answer/171780?hl=en) in preview and lessons. The player honors start times such as `?t=1m30s`. Check playback in **Preview course**. A separate link opens YouTube if the owner disables embedding. MakerPass stores the URL without downloading the video.
+
+Use **Attach document** for downloads beneath the page. When you edit an older lesson, the editor combines the existing content into one page and places documents in **Attachments**. The published lesson stays unchanged until you publish.
 
 | Upload | Formats | Maximum file size |
 | --- | --- | --- |
@@ -163,13 +177,43 @@ For YouTube, add a **Video** block and paste the HTTPS video URL into **YouTube 
 
 Members can access files attached to published courses. Images and supported videos display inline. Video playback depends on browser codec support. Documents download as attachments. Only upload trusted files. Format checks do not scan for malware.
 
-Drafts save after three seconds of inactivity. Use **Save draft** or Ctrl/Cmd+S to save immediately. Wait for **Draft saved** before leaving. **Review course** links to missing content. **Preview course** lets you try the quiz and reveal its answers without recording progress. An administrator can publish once the checks pass. Each course supports up to 30 modules, 150 lessons, 60 blocks per lesson and 100 questions, with a combined content limit of 500,000 characters including formatting.
+Drafts save after three seconds of inactivity. Use **Save draft** or Ctrl/Cmd+S to save immediately. Wait for **Draft saved** before leaving. **Review course** links to missing content. **Preview course** lets you try the quiz and reveal its answers without recording progress. An administrator can publish once the checks pass. Each course supports up to 30 modules, 150 lessons, 59 attachments per page and 100 questions, with a combined content limit of 500,000 characters including formatting.
 
 For an existing course, select **Edit course**. Changes save privately until **Publish changes** is confirmed. Use **Discard changes** to return to the live course. Publishing keeps the same course ID, machine requirements and onboarding assignments. By default, issued certificates retain their original titles and expiry dates and machine sign-offs remain in force. A changed validity period applies to future certificates and sign-offs.
 
 Select **Require recertification** for changes everyone must complete again. Publishing then expires current course certificates and related machine approvals immediately, restarts unfinished enrollments and clears pending reviews. This can block new access to linked machines, QR job logs and onboarding doors until training is renewed. Saving the draft alone has no effect on access.
 
-The optional final quiz supports 2–6 choices per question and one correct answer. Grading happens on the server. Members can retry. With **Require instructor approval** enabled, completing the online steps sends the learner to **Instructor reviews**. An instructor can request more practice or approve. Otherwise finishing online issues a certificate immediately. Select **Member view** to test with a separate member sign-in.
+### Quizzes and completion
+
+Choose **Add module quiz** under a module to add a quiz after its last lesson. Each module can have one quiz with its own title and completion rule. Use **Reach the pass mark** to set a minimum percentage with unlimited retries. Use **Answer all questions** for a knowledge check that records the score and unlocks the next step on submission, regardless of score.
+
+The **Final quiz** has a separate pass mark. Leave it empty to finish with the last module. Use **Move question** to transfer a question and its answer key to another module or the final quiz. Remove an empty module quiz before publishing.
+
+Use **Question type** to mix formats in any quiz. Each question is worth one point. There is a limit of 100 questions across the course.
+
+| Type | How to set the answer key |
+| --- | --- |
+| Multiple choice | Enter 2–6 choices and select one correct answer. Existing questions keep this format. |
+| Select all that apply | Mark one or more of 2–6 choices. Learners must select the exact set to earn the point. |
+| True / false | Select the correct value. |
+| Short answer | Enter up to 10 accepted answers. Extra spaces are ignored. Turn on **Match capitalization** to require the same case. |
+| Numeric answer | Enter the expected number and an absolute tolerance. A tolerance of zero requires an exact match. Include units in the question and enter a number alone in the answer field. |
+
+Choose **Format** above a question, multiple-choice or select-all answer, or explanation to open the lesson toolbar. Use **Image** next to it for a direct upload or HTTPS image link. An image can be the entire prompt or answer choice. Describe each image in the alt text so learners can distinguish the options without seeing them. Choose neutral filenames and captions that do not give away the answer. Short-answer keys and numeric values are matched directly, and True and False are fixed choices.
+
+Write an optional **Explanation** for each question. Under **After each submission**, independently choose whether to show learners their responses marked right or wrong, the correct answers, and the explanations. All three are off by default. Enabled feedback appears immediately after submission, including before a retry. Explanations can give away the answer, so check the **Learner feedback** section in preview. Leaving the results screen closes the review.
+
+Grading happens on the server. **Reports** shows each quiz's latest score and number of attempts. For learners still studying, publishing changes preserves results for unchanged quizzes, including renamed or reordered modules. Editing explanations or feedback settings keeps existing results. Changing graded questions or the pass mark resets that quiz for those learners. Members already awaiting instructor review or certified keep their status unless recertification is required.
+
+With **Require instructor approval** enabled, completing the online steps sends the learner to **Instructor reviews**. An instructor can request more practice or approve. Otherwise finishing online issues a certificate immediately. Select **Member view** to test with a separate member sign-in.
+
+To try all five formats, run `npm run demo:learning` with Node 24 and open the [local quiz demo](http://127.0.0.1:3826/demo). Choose **Edit sample course** and select **Badge design check** to edit the keys or preview scoring. Choose **Try as a new learner** for a fresh attempt. **Previous** opens the project brief. Each launch of the demo server creates a temporary database and upload directory.
+
+### Taking a course
+
+Open **My learning** and choose **View course** to see the requirements. Select **Start course** to begin. Expand modules in **Course outline** to see their lessons. On small screens, tap **Course outline** above the lesson to open the menu.
+
+**Complete lesson** saves progress and unlocks the next step. Use the outline or **Previous** to revisit a completed lesson. You can review lessons while answering a quiz without losing your selections on that page. Leaving the page clears unsubmitted answers. Reopening the course takes you to your next unfinished step, instructor review, or certificate.
 
 ### Course file storage
 

@@ -46,6 +46,31 @@ function get(file, user, range, method = 'GET') {
 }
 const block = (type, file) => ({type, file, url:'', label:'', alt:'Check-in desk'});
 
+test('rich lesson pages retain uploaded media and document permissions through publication and copying', async () => {
+	const key = createCourse(admin);
+	const reader = member('PageReader');
+	const png = readFileSync(new URL('../static/img/logo.png',import.meta.url));
+	const image = await upload(key,'image','example.png',png);
+	const pdf = await upload(key,'document','instructions.pdf',Buffer.from('%PDF-1.7\n%%EOF'));
+	const page = {type:'page',doc:{type:'doc',content:[
+		{type:'paragraph',content:[{type:'text',text:'View the diagram.'}]},
+		{type:'media',attrs:{resource:block('image',image.file)}}
+	]}};
+	const blocks = [page,block('document',pdf.file)];
+	save(key,1,'save',blocks);
+	assert.throws(() => get(image.file,reader),{status:404});
+	save(key,2,'publish',blocks);
+	assert.equal(get(image.file,reader).status,200);
+	assert.equal(get(pdf.file,reader).status,200);
+	const copy = createCourse(admin,key);
+	save(copy,1,'publish',blocks);
+	save(key,3,'update');
+	assert.equal(get(image.file,reader).status,200);
+	save(copy,2,'update');
+	assert.throws(() => get(image.file,reader),{status:404});
+	assert.throws(() => get(pdf.file,reader),{status:404});
+});
+
 test('publishing routine edits preserves certificates and links, recertification closes all access until retrained', () => {
 	const key = createCourse(admin);
 	const {id} = member('Pat');
@@ -231,4 +256,32 @@ test('pruning deletes abandoned uploads from disk but keeps files linked from a 
 	assert.equal(existsSync(join(storage,file+'.lmsfile')),true);
 	save(copy,1,'publish',[block('document',file)]);
 	assert.equal(await get(file,member('Drew')).text(),'Checklists');
+});
+
+test('quiz image uploads follow course ownership, draft, publication and copy rules', async () => {
+	const key = createCourse(admin);
+	const reader = member('QuizImageReader');
+	const png = readFileSync(new URL('../static/img/logo.png',import.meta.url));
+	const files = await Promise.all(['prompt','choice','feedback'].map(name => upload(key,'image',name+'.png',png)));
+	const [prompt,choice,explanation] = files.map(({file}) => ({type:'page',doc:{type:'doc',content:[
+		{type:'media',attrs:{resource:block('image',file)}}
+	]}}));
+	const question = {prompt,choices:['Other',choice],correct:1,explanation};
+	const fields = {content:JSON.stringify({modules:[{title:'Quiz',lessons:[{title:'Intro',blocks:[text]}]}],quiz:[question]})};
+	assert.throws(() => save(createCourse(admin),1,'save',[text],fields),/completed upload/);
+	save(key,1,'save',[text],fields);
+	for (const {file} of files) assert.throws(() => get(file,reader),{status:404});
+	save(key,2,'publish',[text],fields);
+	const visible = JSON.stringify(learnerCourse(reader.id,key).course.content);
+	assert.ok(!visible.includes(files[2].file));
+	for (const {file} of files.slice(0,2)) {
+		assert.ok(visible.includes(file));
+		assert.equal(get(file,reader,undefined,'HEAD').status,200);
+	}
+	const copy = createCourse(admin,key);
+	save(copy,1,'publish',[text],fields);
+	save(key,3,'update');
+	assert.equal(get(files[1].file,reader,undefined,'HEAD').status,200);
+	save(copy,2,'update');
+	for (const {file} of files) assert.throws(() => get(file,reader),{status:404});
 });

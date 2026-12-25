@@ -15,6 +15,7 @@ export async function register(eventId, attendee, stripe, origin, guest = false)
 	}
 
 	try {
+		const returnTo = origin + (guest ? '/community/' + eventId : '/community/tickets');
 		const session = await stripe.checkout.sessions.create({
 			mode: 'payment', payment_method_types: ['card'], customer_email: ticket.email,
 			line_items: [{ quantity: 1, price_data: {
@@ -23,8 +24,8 @@ export async function register(eventId, attendee, stripe, origin, guest = false)
 			metadata: { makerpass_ticket: String(ticket.id) },
 			payment_intent_data: { metadata: { makerpass_ticket: String(ticket.id) } },
 			expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
-			success_url: origin + (guest ? '/community/' + eventId : '/account') + '?checkout={CHECKOUT_SESSION_ID}',
-			cancel_url: origin + (guest ? '/community/' + eventId : '/account')
+			success_url: returnTo + '?checkout={CHECKOUT_SESSION_ID}',
+			cancel_url: returnTo
 		}, { idempotencyKey: 'event-' + ticket.code });
 		db.prepare('UPDATE tickets SET checkout_id=? WHERE id=?').run(session.id, ticket.id);
 		return session.url;

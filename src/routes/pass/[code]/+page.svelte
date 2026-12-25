@@ -23,4 +23,5 @@
 		<code class="text-xs break-all">{data.code}</code>
 	</div>
 	<button class="secondary print:hidden" on:click={() => window.print()}>Print or save as PDF</button>
+	<a class="textlink print:hidden" href="/community/tickets">My tickets</a>
 </div>

@@ -1,5 +1,5 @@
 <script>
-	let { items = $bindable(), index, kind, canCopy = true, select, fallback = 'details' } = $props();
+	let { items = $bindable(), index, kind, canCopy = true, prepareCopy, select, fallback = 'details' } = $props();
 	const label = $derived(kind + ' ' + (index + 1));
 
 	function move(offset) {
@@ -8,6 +8,7 @@
 	}
 	function duplicate() {
 		const copy = $state.snapshot(items[index]);
+		prepareCopy?.(copy);
 		if (copy.title) copy.title = ('Copy of ' + copy.title).slice(0, 140);
 		items.splice(index + 1, 0, copy);
 		select?.(items[index + 1]);

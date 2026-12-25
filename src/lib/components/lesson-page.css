@@ -1,0 +1,39 @@
+.lesson-page { display:flow-root; container-type:inline-size; overflow-wrap:anywhere; line-height:1.75; }
+.lesson-page > * + *, .lesson-page :is(li,aside > div,td,th) > * + * { margin-top:1rem; }
+.lesson-page p { min-height:1.75em; white-space:pre-wrap; }
+.lesson-page h3 { @apply text-xl font-bold tracking-tight; }
+.lesson-page h4 { @apply text-lg font-semibold; }
+.lesson-page ul, .lesson-page ol { padding-left:1.6rem; }
+.lesson-page ul { list-style:disc; }
+.lesson-page ol { list-style:decimal; }
+.lesson-page li + li { margin-top:.35rem; }
+.lesson-page code { @apply rounded bg-gray-100 px-1; }
+.lesson-page a { @apply font-medium underline underline-offset-2 hover:text-blue-700; }
+.lesson-page aside { @apply border-l-4 rounded-r-lg p-4; }
+.lesson-page aside[data-kind=warning] { @apply bg-amber-50 border-amber-500 text-amber-950; }
+.lesson-page aside[data-kind=note] { @apply bg-sky-50 border-sky-500 text-sky-950; }
+.lesson-page aside, .lesson-page .tableWrapper, .lesson-page hr { clear:both; }
+.lesson-page aside > div { display:flow-root; }
+.lesson-page :is(ul,ol) { display:flow-root; }
+.lesson-page .page-media { position:relative; clear:both; }
+.lesson-page .page-media[data-align=center] { margin-inline:auto; text-align:center; }
+.lesson-page .page-media[data-align=right] { margin-left:auto; text-align:right; }
+.lesson-page .page-media[data-wrap=true][data-align=left] { float:left; margin:0 1rem .6rem 0; }
+.lesson-page .page-media[data-wrap=true][data-align=right] { float:right; margin:0 0 .6rem 1rem; }
+.lesson-page .page-media[data-wrap=true] + :is(p,h3,h4,ul,ol) { margin-top:0; }
+.lesson-page * + .page-media[data-wrap=true][data-align] { margin-top:1rem; }
+.lesson-page * + .page-media[data-wrap=true] + :is(p,h3,h4,ul,ol) { margin-top:1rem; }
+.lesson-page .page-media img { @apply rounded-lg object-contain; }
+.lesson-page .page-media[data-sized=true] img { width:100%; }
+.lesson-page .page-media:not([data-sized=true]) img { max-height:24rem; }
+.lesson-page .page-media video { @apply rounded-lg w-full; }
+.lesson-page .page-media iframe { @apply w-full aspect-video rounded-lg border-0; }
+.lesson-page figcaption { @apply mt-2 text-sm; }
+.lesson-page .tableWrapper { overflow-x:auto; }
+.lesson-page table { width:100%; border-collapse:collapse; table-layout:fixed; }
+.lesson-page :is(td,th) { @apply border border-gray-300 px-3 py-2 text-left align-top; }
+.lesson-page th { @apply bg-gray-100 font-semibold text-gray-900; }
+@container (max-width: 26rem) {
+	.lesson-page .page-media[data-wrap=true][data-align] { float:none; margin-block:1rem; margin-inline:0; }
+	.lesson-page .page-media[data-wrap=true][data-align=right] { margin-left:auto; }
+}

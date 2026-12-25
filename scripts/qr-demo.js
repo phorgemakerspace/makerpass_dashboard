@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
 import QRCode from 'qrcode';
+import { DateTime } from 'luxon';
 
 const host = '127.0.0.1';
 const port = 3210;
@@ -17,6 +18,7 @@ process.env.DB_PATH = join(mkdtempSync(join(tmpdir(),'makerpass-qr-')), 'practic
 for (const key of ['SMTP_URL','MAIL_FROM','MEMBERSHIP_PRICE_ID','DIRECTOR_TOKEN','NOTIFICATION_EMAILS_TOKEN','SCANNER_TOKEN']) delete process.env[key];
 
 const { adminDb, resourceDb, permissionDb, sessionDb, getDb } = await import('../src/lib/database.js');
+const { saveEvent, changeStatus, reserveSeat } = await import('../src/lib/server/events.js');
 const { applySubscription } = await import('../src/lib/server/stripe.js');
 const { preview, welcomeWithSetup } = await import('../src/lib/server/welcome.js');
 const { onboardingPolicy, savePolicy } = await import('../src/lib/server/onboarding.js');
@@ -88,6 +90,7 @@ const server = createServer((req,res) => {
 	<details><summary>Manual sign-in details</summary><a href="/account" target="_blank">Sign in</a> with
 	<code>${email}</code> and password <code>${password}</code>.</details>
 	<p><a href="/login" target="_blank">Employee dashboard</a> · The local demo terminal shows the administrator login.</p>
+	<p><a href="/community" target="_blank">Browse events</a> · <a href="/community/tickets" target="_blank">My tickets</a></p>
 	<p>Click a display to simulate a scan. The door unlocks or the session starts automatically. Use End session to stop the timer. The training lathe requires a short demo course before your first session.</p>
 	<small>Local simulation only. The codes point to this computer. No hardware is connected.</small>
 	<section>${screens.map(s=>'<article><h2>'+s.name+'</h2><a target="_blank" hidden><img alt="Simulated QR display"><br>Open phone page</a><p>Connecting…</p></article>').join('')}</section>
@@ -158,6 +161,22 @@ getDb().prepare(`INSERT INTO courses(course,title,summary,status,content)
 	}));
 publish(new URLSearchParams({title:'Practice waiver',body:'This document is for testing the signature flow in the local simulator only.'}));
 savePolicy(new URLSearchParams({door:resourceDb.getAllByType('door')[0].id,course}));
+
+// A booked seat and open dates for exercising the member calendar.
+const today = DateTime.now().setZone(adminDb.getTimezone()).startOf('day');
+for (const [days,kind,title,location,description] of [
+	[2,'Workshop','Build a wooden planter','Wood shop','Cut, assemble and finish a small planter. Materials are included.'],
+	[5,'Class','Intro to 3D printing','Fabrication lab','Prepare a model for printing and take home your first print.'],
+	[9,'Event','Maker show and tell','Community room','Bring a project to share or come see what other members are making.']
+]) {
+	const start = today.plus({ days }).set({ hour: 18 });
+	const event = saveEvent(new URLSearchParams({
+		kind, title, location, description, capacity: '12',
+		start: start.toFormat("yyyy-MM-dd'T'HH:mm"), end: start.plus({ minutes: 90 }).toFormat("yyyy-MM-dd'T'HH:mm")
+	}));
+	changeStatus(event, 'published');
+	if (kind === 'Workshop') reserveSeat(event, { memberId: id });
+}
 
 function connectDisplay(screen,resourceId,key,retryMs=500) {
 	const socket = new WebSocket('ws://'+address+'/ws',{handshakeTimeout:5000});

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getDb } from '../database.js';
+import { courseOutline } from '../course-outline.js';
+import { gradeQuiz, quizFeedback } from '../quiz.js';
 import { check, roles } from './courses.js';
 import { logActivity } from './members.js';
 import { memberTraining } from './training.js';
@@ -10,7 +12,10 @@ export function completions(id) {
 
 export function catalog(id) {
 	const courses = getDb().prepare(`SELECT c.course,c.title,c.summary,c.practical,c.valid_days,c.passing,
+		json_array_length(c.content,'$.modules') modules,
 		json_array_length(c.content,'$.quiz') questions,
+		(SELECT count(*) FROM json_each(c.content,'$.modules') WHERE json_type(value,'$.quiz')='object') module_quizzes,
+		(SELECT count(*) FROM json_each(p.module_results) WHERE json_extract(value,'$.complete')) passed_modules,
 		(SELECT sum(json_array_length(value,'$.lessons')) FROM json_each(c.content,'$.modules')) total,
 		p.state,p.done,p.score FROM courses c LEFT JOIN course_progress p ON p.course=c.course AND p.member_id=?
 		WHERE c.status='published' ORDER BY c.title`).all(id);
@@ -23,7 +28,9 @@ function published(key) {
 }
 
 function progress(id, key) {
-	return getDb().prepare('SELECT * FROM course_progress WHERE member_id=? AND course=?').get(id,key);
+	const row = getDb().prepare('SELECT * FROM course_progress WHERE member_id=? AND course=?').get(id,key);
+	if (row) row.module_results = JSON.parse(row.module_results);
+	return row;
 }
 
 function certificate(id, key) {
@@ -34,7 +41,15 @@ export function learnerCourse(id, key) {
 	const course = published(key);
 	if (!course) return null;
 	// An answer key is editor-only, including in SvelteKit's serialized page data.
-	course.content.quiz = course.content.quiz.map(({prompt,choices}) => ({prompt,choices}));
+	const redact = ({ type, prompt, choices, caseSensitive }) => {
+		if (type === 'short') return { type, prompt, caseSensitive };
+		if (type === 'numeric') return { type, prompt };
+		return type ? { type, prompt, choices } : { prompt, choices };
+	};
+	course.content.quiz = course.content.quiz.map(redact);
+	for (const m of course.content.modules) {
+		if (m.quiz) m.quiz.questions = m.quiz.questions.map(redact);
+	}
 	return { course, progress: progress(id,key), certificate: certificate(id,key) };
 }
 
@@ -70,34 +85,46 @@ export function study(id, key, form) {
 			check(!p || p.state === 'certified', 'Continue your existing enrollment.');
 			db.prepare(`INSERT INTO course_progress(member_id,course,state) VALUES(?,?,'studying')
 				ON CONFLICT(member_id,course) DO UPDATE SET state='studying',done=0,score=NULL,feedback=NULL,
-				attempts=0,revision=revision+1,updated_at=CURRENT_TIMESTAMP`).run(id,key);
+				module_results='{}',attempts=0,revision=revision+1,updated_at=CURRENT_TIMESTAMP`).run(id,key);
 			return { message: 'Enrollment saved.' };
 		}
 		check(p && ['studying','returned'].includes(p.state), 'Start the course or wait for review.');
-		const { modules, quiz } = course.content;
-		const total = modules.reduce((sum,m) => sum+m.lessons.length,0);
+		const { required } = courseOutline(course,p);
+		let moduleQuiz, review;
 		if (p.state === 'returned') {
 			check(op === 'resubmit', 'Request a new practical review.');
-		} else if (p.done < total) {
-			check(op === 'lesson' && Number(form.get('index')) === p.done,'Complete the current lesson first.');
+		} else if (required?.kind === 'lesson') {
+			check(op === 'lesson' && form.get('index') === String(required.index),'Complete the current lesson first.');
 			db.prepare(`UPDATE course_progress SET done=done+1,revision=revision+1,updated_at=CURRENT_TIMESTAMP
 				WHERE member_id=? AND course=?`).run(id,key);
-			if (p.done+1 < total || quiz.length) return { message: 'Lesson completed.' };
+			p.done++;
+			if (courseOutline(course,p).required) return { message: 'Lesson completed.' };
 		} else {
-			check(op === 'quiz' && quiz.length, 'Complete the assessment.');
-			const answers = quiz.map((q,i) => form.get('answer-'+i));
-			check(answers.every((a,i) => /^[0-5]$/.test(a) && Number(a)<quiz[i].choices.length), 'Answer every question.');
-			const hits = quiz.filter((q,i) => Number(answers[i]) === q.correct).length;
-			const score = Math.floor(hits*100/quiz.length);
-			db.prepare(`UPDATE course_progress SET score=?,attempts=attempts+1,revision=revision+1,
-				updated_at=CURRENT_TIMESTAMP WHERE member_id=? AND course=?`).run(score,id,key);
-			if (score < course.passing) return { retry: 'You scored '+score+'%. Review the lessons and try again.' };
+			check(required?.kind === 'quiz' && op === 'quiz' && form.get('quizId') === (required.quizId ?? null),
+				'Complete the current quiz first.');
+			const responses = required.questions.map((q,i) => form.getAll('answer-'+i));
+			const { score, invalid } = gradeQuiz(required.questions, responses);
+			check(invalid === undefined, 'Answer every question. Check question '+(invalid+1)+'.');
+			const complete = score >= required.passing;
+			const rows = quizFeedback(required.questions,responses,required.feedback);
+			if (rows) review = { title:required.title, position:required.position, score, complete, rows };
+			if (required.quizId) {
+				p.module_results[required.quizId] = { score, attempts: (required.result?.attempts || 0) + 1, complete };
+				db.prepare(`UPDATE course_progress SET module_results=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
+					WHERE member_id=? AND course=?`).run(JSON.stringify(p.module_results),id,key);
+				moduleQuiz = required.title + (required.passing ? ' passed' : ' completed') + ' · ' + score + '%';
+			} else {
+				db.prepare(`UPDATE course_progress SET score=?,attempts=attempts+1,revision=revision+1,
+					updated_at=CURRENT_TIMESTAMP WHERE member_id=? AND course=?`).run(score,id,key);
+			}
+			if (!complete) return { retry: 'You scored '+score+'%. Review the lessons and try again.', review };
+			if (required.quizId && courseOutline(course,p).required) return { moduleQuiz, review };
 		}
-		if (!course.practical) return issue(id,course,'Online course');
+		if (!course.practical) return { ...issue(id,course,'Online course'), moduleQuiz, review };
 		db.prepare(`UPDATE course_progress SET state='pending',revision=revision+1,updated_at=CURRENT_TIMESTAMP
 			WHERE member_id=? AND course=?`).run(id,key);
 		logActivity(id,'Practical review requested',course.title);
-		return { message: 'Sent for instructor review.' };
+		return { message: 'Sent for instructor review.', moduleQuiz, review };
 	}).immediate();
 }
 

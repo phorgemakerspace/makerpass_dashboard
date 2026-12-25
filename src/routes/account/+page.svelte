@@ -2,12 +2,21 @@
 	import PasswordFields from '$lib/components/PasswordFields.svelte';
 	import AccountOnboarding from '$lib/components/AccountOnboarding.svelte';
 	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
 	import { when } from '$lib/event-format.js';
 	export let data;
 	export let form;
 	let manual = false;
 	let useCode = data.codeMode;
+
+	// Support bookmarks to the former account section, including same-page links.
+	function followTicketBookmark() {
+		if (window.location.hash === '#tickets') goto('/community/tickets', { replaceState: true });
+	}
+	onMount(followTicketBookmark);
 </script>
+<svelte:window on:hashchange={followTicketBookmark}/>
 <svelte:head><title>My account | MakerPass</title></svelte:head>
 <div class="workspace">
 	{#if form?.error}<p role="alert" class="problem">{form.error}</p>{/if}
@@ -58,9 +67,9 @@
 		<div class="row"><div><h1 class="heading">{data.member?.name || 'My account'}</h1><p class="muted break-all">{data.email}</p></div>
 			<form method="POST" action="?/logout"><button class="secondary">Sign out</button></form>
 		</div>
-		<div class="grid md:grid-cols-2 gap-5 items-start">
-			<div class="stack">
-				{#if data.member}
+		<div class="grid gap-5 items-start {data.member ? 'md:grid-cols-2' : 'max-w-xl'}">
+			{#if data.member}
+				<div class="stack">
 					{#each data.activeSessions as session}
 						<section class="panel stack">
 							<span class="eyebrow">Active session</span>
@@ -70,6 +79,10 @@
 						</section>
 					{/each}
 					<AccountOnboarding {data}/>
+				</div>
+			{/if}
+			<div class="stack">
+				{#if data.member}
 					<section class="panel stack">
 						<h2 class="subheading">Membership</h2>
 						<p>{data.member.plan || 'Membership'} · {data.member.billing}</p>
@@ -105,27 +118,6 @@
 					<button class="secondary">Save email preferences</button>
 				</form>
 			</div>
-			<section id="tickets" class="panel stack">
-				<div class="row"><h2 class="subheading">My tickets</h2><a href="/community" class="textlink">Find events</a></div>
-				{#each data.tickets as ticket}
-					<div class="border-t pt-4 stack">
-						<div><div class="font-semibold">{ticket.title}</div><p class="muted">{when(ticket.starts_at,data.timezone)}</p></div>
-						{#if ticket.checked_in_at}<span class="text-green-800">Attended</span>
-						{:else if ticket.status === 'issued'}
-							<div class="row">
-								<a class="secondary" href="/pass/{ticket.code}">View pass</a>
-								{#if !ticket.price && ticket.upcoming}
-									<form action="?/cancel" method="POST" on:submit={e => !confirm('Release your seat?') && e.preventDefault()}>
-										<button class="textlink" name="id" value={ticket.id}>Cancel registration</button>
-									</form>
-								{/if}
-							</div>
-						{:else if ticket.status === 'reserved'}
-							<form action="?/resume" method="POST"><button name="id" value={ticket.id} class="secondary">Resume checkout</button></form>
-						{:else}<p class="muted">{ticket.status}</p>{/if}
-					</div>
-				{:else}<p class="muted">Your registrations will appear here.</p>{/each}
-			</section>
 		</div>
 	{/if}
 </div>

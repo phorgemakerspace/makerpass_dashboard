@@ -139,3 +139,27 @@ export function checkIn(eventId, raw, source, undo = false) {
 		return ticket.name;
 	}).immediate();
 }
+
+// The attendee view never needs payment IDs, contact details or inactive pass codes.
+export function memberTicketList(tickets, now = new Date().toISOString()) {
+	const upcoming = [], history = [];
+	for (const ticket of tickets) {
+		if (ticket.status === 'void') continue;
+		const { id, event_id, kind, title, location, starts_at, ends_at, status, price } = ticket;
+		const active = ends_at > now && status !== 'refunded';
+		const item = {
+			id, event_id, kind, title, location, starts_at, ends_at, price,
+			status: ticket.refunding ? 'Refund pending' : status === 'refunded' ? 'Refunded' :
+				ticket.checked_in_at ? 'Attended' : status === 'reserved' ? 'Payment pending' :
+					active ? 'Registered' : 'Ended'
+		};
+		if (active && status === 'issued' && !ticket.refunding) {
+			item.code = ticket.code;
+			item.cancelable = !price && !ticket.checked_in_at && starts_at > now;
+		}
+		if (active && status === 'reserved') item.resume = true;
+		(active ? upcoming : history).push(item);
+	}
+	// attendeeTickets returns latest first. Put the next visit at the top.
+	return { upcoming: upcoming.reverse(), history };
+}

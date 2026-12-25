@@ -1,3 +1,5 @@
+import QRCode from 'qrcode';
+import { createScanner, revokeScanner, scannerLinks } from '$lib/server/volunteer.js';
 import { error } from '@sveltejs/kit';
 import { adminDb, getDb } from '$lib/database.js';
 import { getEvent, saveEvent, changeStatus, reserveSeat, checkIn, voidTicket, ticketByCode, EventProblem } from '$lib/server/events.js';
@@ -12,7 +14,8 @@ export function load({ params, url }) {
 	if (!event) error(404, 'Event not found');
 	const db = getDb();
 	return {
-		event, timezone: adminDb.getTimezone(), publicUrl: url.origin + '/community/' + id,
+		event, scanners: scannerLinks(id), canInvite: event.ends_at > new Date().toISOString(),
+		timezone: adminDb.getTimezone(), publicUrl: url.origin + '/community/' + id,
 		mailReady: mailReady(), payments: !!paidCheckout(),
 		members: db.prepare('SELECT id,name,email FROM users WHERE archived_at IS NULL ORDER BY name').all(),
 		tickets: db.prepare('SELECT * FROM ticket_state WHERE event_id=? ORDER BY name COLLATE NOCASE').all(id)
@@ -20,15 +23,25 @@ export function load({ params, url }) {
 }
 
 function handle(fn) {
-	return ({ params, request }) => action(async () => {
+	return ({ params, request, url }) => action(async () => {
 		const id = Number(params.id);
 		if (!getEvent(id)) throw new EventProblem('Event not found.');
 		const data = await request.formData();
-		return fn(id, data, data.get('code'));
+		return fn(id, data, data.get('code'), url.origin);
 	});
 }
 
 export const actions = {
+	invite: handle(async (id, data, code, origin) => {
+		const scanner = createScanner(id, data.get('label'));
+		const link = origin + '/check-in#' + scanner.token;
+		const qr = await QRCode.toDataURL(link, { width: 360, margin: 3 });
+		return { scanner: { id: scanner.id, link, qr } };
+	}),
+	revoke: handle((id, data) => {
+		revokeScanner(id, Number(data.get('scanner')));
+		return { message: 'Volunteer access revoked.' };
+	}),
 	edit: handle((id, data) => {
 		saveEvent(data, id, !!paidCheckout());
 		return { message: 'Event saved.' };

@@ -21,7 +21,7 @@
 			{#if data.processing}
 				<p class="muted">Waiting for payment confirmation. Refresh this page in a moment.</p>
 			{:else if data.ticket}
-				<a class="action" href={data.ticket.status === 'issued' ? '/pass/' + data.ticket.code : '/account'}>{data.ticket.status === 'issued' ? 'View my ticket' : 'Resume checkout'}</a>
+				<a class="action" href={data.ticket.status === 'issued' ? '/pass/' + data.ticket.code : '/community/tickets'}>{data.ticket.status === 'issued' ? 'View my ticket' : 'Resume checkout'}</a>
 			{:else if !data.open || !event.available}
 				<p class="muted">{event.status === 'canceled' ? 'Canceled' : 'Registration closed'}</p>
 			{:else if !data.email && data.mail}

@@ -12,7 +12,7 @@
 		['/', 'Dashboard'], ['/users', 'Members'], ['/events', 'Events'], ['/training','Learning'],
 		['/resources', 'Resources'], ['/maintenance', 'Maintenance'], ['/logs', 'Access Logs'], ['/settings', 'Settings']
 	];
-	const memberLinks = [['/community', 'Events'], ['/learning', 'Learning'], ['/account#tickets','My tickets'], ['/account', 'My account']];
+	const memberLinks = [['/community', 'Events'], ['/learning', 'Learning'], ['/community/tickets','My tickets'], ['/account', 'My account']];
 	let mobileMenuOpen = false;
 	let preview = null;
 	setContext('previewColors', colors => preview = colors);
@@ -22,7 +22,7 @@
 	$: navigation = member ? memberLinks : staffLinks;
 	$: colors = preview || data.colors;
 	$: path = $page.url.pathname;
-	$: active = path === '/account' && $page.url.hash === '#tickets' ? '/account#tickets' : navigation.find(([href]) => path === href || path.startsWith(href + '/'))?.[0];
+	$: active = path === '/community/tickets' || path.startsWith('/pass/') ? '/community/tickets' : navigation.find(([href]) => path === href || path.startsWith(href + '/'))?.[0];
 
 	async function logout() {
 		const response = await fetch('/logout', { method: 'POST' });
@@ -39,6 +39,14 @@
 		style:--link-color={colors.link_color}
 		style:--logo-color={colors.logo_color}
 		style:--logo-font-color={colors.logo_font_color}>
+		{#if $page.route.id === '/check-in'}
+			<header class="nav-bg text-link">
+				<div class="mx-auto max-w-lg px-4 h-14 flex items-center justify-between gap-2">
+					<HeaderLogo src={data.memberLogo} />
+					<span class="text-sm font-semibold">Check-in</span>
+				</div>
+			</header>
+		{:else}
 		<nav class="shadow nav-bg print:hidden" aria-label={member ? 'Member navigation' : 'Dashboard navigation'}>
 			<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 				<div class="flex justify-between items-center h-16">
@@ -78,6 +86,7 @@
 				{/if}
 			</div>
 		</nav>
+		{/if}
 		<main class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8" class:member>
 			<slot />
 		</main>

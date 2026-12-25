@@ -10,6 +10,12 @@ export function initializeCommunity(db) {
 			created_at TEXT DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS event_schedule ON events(starts_at);
+		CREATE TABLE IF NOT EXISTS event_scanners (
+			id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id),
+			label TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, expires_at TEXT NOT NULL,
+			revoked_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS scanners_by_event ON event_scanners(event_id);
 		CREATE TABLE IF NOT EXISTS tickets (
 			id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id),
 			member_id INTEGER REFERENCES users(id), name TEXT NOT NULL, email TEXT COLLATE NOCASE NOT NULL,

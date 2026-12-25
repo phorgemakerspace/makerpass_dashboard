@@ -39,9 +39,21 @@
 				{#if c.machines.length}<p class="text-sm font-medium break-words">Required for {c.machines.join(', ')}</p>{/if}
 				<p class="muted break-words">{c.summary}</p>
 				<div class="mt-auto stack">
-					<p class="muted">{c.total} {c.total === 1 ? 'lesson' : 'lessons'}{c.questions ? ' · Quiz' : ''} · {c.practical ? 'Instructor sign-off' : 'Online'}</p>
-					{#if c.state === 'studying'}<progress class="w-full h-2 accent-[var(--primary-color)]" aria-label="Lessons completed" value={c.done} max={c.total}></progress>{/if}
-					<a class={c.status === 'Certified' ? 'secondary' : 'action'} href="/learning/{c.course}">{c.status === 'Certified' ? 'View certificate' : c.status === 'In review' ? 'Check status' : c.state === 'studying' ? 'Continue learning' : 'View course'}</a>
+					<p class="muted">{c.modules} {c.modules === 1 ? 'module' : 'modules'} · {c.total} {c.total === 1 ? 'lesson' : 'lessons'}
+						{#if c.module_quizzes} · {c.module_quizzes} module {c.module_quizzes === 1 ? 'quiz' : 'quizzes'}{/if}
+						{c.questions ? ' · Final quiz' : ''} · {c.practical ? 'Instructor sign-off' : 'Online'}</p>
+					{#if c.state === 'studying'}
+						{@const steps = c.total + c.module_quizzes + (c.questions ? 1 : 0)}
+						{@const completed = c.done + c.passed_modules}
+						<div class="flex items-center gap-3">
+							<progress class="flex-1 min-w-0 h-2 accent-[var(--primary-color)]" aria-label="Lessons and quizzes completed" value={completed} max={steps}></progress>
+							<span class="text-xs text-gray-600">{completed} / {steps} steps</span>
+						</div>
+					{/if}
+					<a class={c.status === 'Certified' ? 'secondary' : 'action'} href="/learning/{c.course}">
+						{c.status === 'Certified' ? 'View certificate' : c.status === 'In review' ? 'Check status' : c.status === 'More practice' ? 'View feedback' :
+							c.state === 'studying' ? (c.done === c.total ? 'Continue to quiz' : 'Continue learning') : 'View course'}
+					</a>
 				</div>
 			</article>
 		{:else}<p class="muted">No courses in this view.</p>{/each}

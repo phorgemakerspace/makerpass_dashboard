@@ -2,12 +2,12 @@
 	import { deserialize, enhance } from '$app/forms';
 	import { beforeNavigate } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
-	import { blankLesson, blankModule, lessonBlocks, limits, publishingIssues } from '../course-content.js';
+	import { blankLesson, blankModule, lessonBlocks, limits, moduleQuiz, publishingIssues, questionCount, quizId } from '../course-content.js';
 	import { uploadCourseFile } from '../course-upload.js';
 	import ItemActions from './ItemActions.svelte';
 	import LessonEditor from './LessonEditor.svelte';
 	import QuizEditor from './QuizEditor.svelte';
-	import CoursePreview from './CoursePreview.svelte';
+	import CoursePlayer from './CoursePlayer.svelte';
 
 	let { data, form } = $props();
 	// The route keys this component by course and revision. Draft saves keep the
@@ -42,7 +42,8 @@
 	let failure = $state(''), failedSnapshot = $state('');
 	const modules = $derived(outline.modules);
 	const total = $derived(modules.reduce((sum, m) => sum + m.lessons.length, 0));
-	const current = $derived(modules.find(m => m === active || m.lessons.includes(active)));
+	const questions = $derived(questionCount(outline));
+	const current = $derived(modules.find(m => m === active || m.quiz === active || m.lessons.includes(active)));
 	const moduleIndex = $derived(modules.indexOf(current));
 	const lessonIndex = $derived(current?.lessons.indexOf(active) ?? -1);
 	const content = $derived(JSON.stringify(outline));
@@ -130,6 +131,35 @@
 		select(m.lessons.at(-1));
 	}
 
+	function openQuiz(m) {
+		if (!m.quiz) m.quiz = moduleQuiz(passing || 80);
+		select(m.quiz);
+	}
+
+	function removeQuiz(m) {
+		if (m.quiz.questions.length && !confirm('Remove this module quiz and all of its questions?')) return;
+		delete m.quiz;
+		select(m);
+	}
+
+	function prepareModuleCopy(copy) {
+		if (copy.quiz) copy.quiz.id = quizId();
+	}
+
+	function moveQuestion(index, destination) {
+		const source = current?.quiz?.questions ?? outline.quiz;
+		const [question] = source.splice(index, 1);
+		const target = modules[destination];
+		if (target) {
+			if (!target.quiz) target.quiz = moduleQuiz(passing || 80, []);
+			target.quiz.questions.push(question);
+			select(target.quiz);
+		} else {
+			outline.quiz.push(question);
+			select('quiz');
+		}
+	}
+
 	function transfer(index) {
 		if (moduleIndex === index) return;
 		current.lessons.splice(lessonIndex, 1);
@@ -183,7 +213,7 @@
 		<a class="textlink" href={data.actor.base}>← Learning studio</a>
 		<span class="text-xs text-gray-500 font-mono">{course.course}</span>
 	</div>
-	<div class="sticky top-0 z-10 bg-gray-50 py-3 border-b">
+	<div class:sticky={!preview && editable} class="top-0 z-10 bg-gray-50 py-3 border-b">
 		<div class="row">
 			<div class="min-w-0 flex-1 basis-56">
 				<div class="flex gap-2 items-center">
@@ -225,7 +255,7 @@
 				{#if recertify}
 					<span class="text-red-800">Publishing expires certificates and machine sign-offs and restarts unfinished training.</span>
 				{:else}
-					<span class="muted">Members keep their certificates and machine sign-offs.</span>
+					<span class="muted">Members keep their certificates and machine sign-offs. Learners still studying must complete new or changed quizzes.</span>
 				{/if}
 			</div>
 		{/if}
@@ -245,7 +275,7 @@
 		{#if !editable}
 			<p class="muted text-center">Restore this archived course to edit it, or duplicate it as a new draft.</p>
 		{/if}
-		<CoursePreview {outline} {title} {summary} {practical} {days} {passing}/>
+		<CoursePlayer preview course={{content: outline, title, summary, practical, valid_days: days, passing}}/>
 	{:else}
 		<div class="grid lg:grid-cols-[18rem_minmax(0,1fr)] gap-5 items-start" inert={publishing || !!uploading}>
 			<button class="secondary lg:hidden" type="button" aria-expanded={menuOpen} onclick={() => menuOpen = !menuOpen}>
@@ -265,6 +295,12 @@
 							</button>
 						{/each}
 						<button class="entry pl-6 text-gray-600" disabled={total >= limits.lessons} onclick={() => addLesson(m)}>+ Add lesson</button>
+						<button class="entry pl-6 justify-between" class:selected={active === m.quiz}
+							disabled={!m.quiz && questions >= limits.questions} onclick={() => openQuiz(m)}>
+							{#if m.quiz}
+								<span>{m.quiz.title || 'Module '+(i+1)+' quiz'}</span><span class="tag">{m.quiz.questions.length}</span>
+							{:else}<span class="text-gray-600">+ Add module quiz</span>{/if}
+						</button>
 					</div>
 				{/each}
 				<button class="entry border-t" disabled={modules.length >= limits.modules || total >= limits.lessons} onclick={addModule}>+ Add module</button>
@@ -306,7 +342,7 @@
 					{/if}
 				{:else if active === 'review'}
 					<h2 class="subheading">Review course</h2>
-					<p class="muted">{modules.length} {modules.length === 1 ? 'module' : 'modules'} · {total} {total === 1 ? 'lesson' : 'lessons'} · {outline.quiz.length} {outline.quiz.length === 1 ? 'question' : 'questions'}</p>
+					<p class="muted">{modules.length} {modules.length === 1 ? 'module' : 'modules'} · {total} {total === 1 ? 'lesson' : 'lessons'} · {questions} {questions === 1 ? 'question' : 'questions'}</p>
 					{#if issues.length}
 						<p class="font-semibold">Before publishing, resolve {issues.length} {issues.length === 1 ? 'item' : 'items'}.</p>
 						{#each issues as issue}
@@ -319,12 +355,25 @@
 					{/if}
 					<p class="muted">{data.actor.admin ? 'Check the preview and verify all resources before publishing.' : 'An administrator can review and publish your saved draft.'}</p>
 				{:else if active === 'quiz'}
-					<QuizEditor bind:quiz={outline.quiz} bind:passing/>
+					<QuizEditor {upload} bind:quiz={outline.quiz} bind:feedback={outline.feedback} bind:passing {modules} {questions} {moveQuestion}/>
+				{:else if current && active === current.quiz}
+					{#key current.quiz}
+						<div class="row">
+							<p class="eyebrow break-words">Module {moduleIndex+1} · {current.title || 'Untitled module'}</p>
+							<button class="caution" onclick={() => removeQuiz(current)}>Remove quiz</button>
+						</div>
+						<label class="field">Quiz title
+							<input maxlength="140" bind:value={current.quiz.title} placeholder="Module {moduleIndex+1} quiz"/>
+						</label>
+						<QuizEditor {upload} bind:quiz={current.quiz.questions} bind:feedback={current.quiz.feedback} bind:passing={current.quiz.passing}
+							{modules} {moduleIndex} {questions} {moveQuestion}/>
+					{/key}
 				{:else if current && active === current}
 					<div class="row">
 						<h2 class="subheading">Module {moduleIndex+1}</h2>
-						<ItemActions bind:items={outline.modules} index={moduleIndex} kind="module" {select}
-							canCopy={modules.length < limits.modules && total + current.lessons.length <= limits.lessons}/>
+						<ItemActions bind:items={outline.modules} index={moduleIndex} kind="module" {select} prepareCopy={prepareModuleCopy}
+							canCopy={modules.length < limits.modules && total + current.lessons.length <= limits.lessons &&
+								questions + (current.quiz?.questions.length || 0) <= limits.questions}/>
 					</div>
 					<label class="field">Module title<input maxlength="140" bind:value={current.title} placeholder="Name this group of lessons"/></label>
 					{#each current.lessons as l,j (l)}
@@ -334,6 +383,15 @@
 						</button>
 					{/each}
 					<div><button class="secondary" disabled={total >= limits.lessons} onclick={() => addLesson(current)}>+ Add lesson</button></div>
+					<div class="row border-t pt-4">
+						<div class="min-w-0 break-words">
+							<h3 class="font-semibold">{current.quiz?.title || 'Module quiz'}</h3>
+							<p class="muted">{current.quiz ? (current.quiz.passing ? current.quiz.passing+'% to pass' : 'Answer all questions') : 'Optional check after the last lesson in this module.'}</p>
+						</div>
+						<button class="secondary" disabled={!current.quiz && questions >= limits.questions} onclick={() => openQuiz(current)}>
+							{current.quiz ? 'Edit quiz →' : '+ Add module quiz'}
+						</button>
+					</div>
 				{:else if current && lessonIndex >= 0}
 					{@const lesson = current.lessons[lessonIndex]}
 					<div class="row">

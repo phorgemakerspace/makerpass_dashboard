@@ -70,6 +70,9 @@ export function initializeLearning(db) {
 				AND (s.expires_at IS NULL OR s.expires_at>CURRENT_TIMESTAMP)
 			WHERE r.type='machine' AND u.archived_at IS NULL;
 	`);
+	if (!db.pragma('table_info(course_progress)').some(c => c.name === 'module_results')) {
+		db.exec("ALTER TABLE course_progress ADD COLUMN module_results TEXT NOT NULL DEFAULT '{}'");
+	}
 	migrateLearningFiles(db);
 	db.prepare(`INSERT OR IGNORE INTO courses(course,title,summary,status,content)
 		VALUES('getting-started-v1','Using your MakerPass account',?,'published',?)`).run(

@@ -69,6 +69,8 @@ Access history uses `timestamp` (UTC) and `success`. The old `access_time` and `
 
 ## Ticket scanner
 
+For volunteers, staff can [issue an event-specific scanner link](README.md#volunteer-check-in) on the event page. The browser sends its private credential only to `/check-in/scan` and shares the dashboard’s ticket validation and attendance records. No external integration is required.
+
 Send a POST to `/api/check-in` over HTTPS from a trusted scanner backend. Set `SCANNER_TOKEN` on the dashboard to an independent random secret of at least 32 characters. A missing or short setting disables this endpoint. Keep credentials out of distributed apps and QR codes. Use the authenticated staff page for scanning in a browser.
 
 ```http

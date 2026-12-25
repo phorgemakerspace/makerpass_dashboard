@@ -7,7 +7,7 @@ process.env.DB_PATH = ':memory:';
 delete process.env.SMTP_URL;
 process.env.ORIGIN = 'https://makerpass.example.org';
 const { getDb, logDb, resourceDb } = await import('../src/lib/database.js');
-const { saveEvent, getEvent, publicEvent, changeStatus, reserveSeat, checkIn, voidTicket, ticketByCode, attendeeTickets } =
+const { saveEvent, getEvent, publicEvent, changeStatus, reserveSeat, checkIn, voidTicket, ticketByCode, attendeeTickets, memberTicketList } =
 	await import('../src/lib/server/events.js');
 const { register, settleCheckout, refundTicket, recordRefund } = await import('../src/lib/server/checkout.js');
 const { requestCode, verifyCode, portalSession } = await import('../src/lib/server/portal.js');
@@ -77,6 +77,8 @@ test('paid registration reserves a seat, matches payment exactly, fulfills once 
 	let session;
 	const stripe = { checkout: { sessions: { create: async params => {
 		assert.equal(params.line_items[0].price_data.unit_amount, 1234);
+		assert.equal(params.success_url, process.env.ORIGIN + '/community/tickets?checkout={CHECKOUT_SESSION_ID}');
+		assert.equal(params.cancel_url, process.env.ORIGIN + '/community/tickets');
 		session = { id: 'cs_test', mode: 'payment', status: 'complete', metadata: params.metadata,
 			amount_total: 1234, payment_status: 'paid', currency: 'usd', payment_intent: 'pi_test' };
 		return { id: session.id, url: 'https://checkout.example.org/' };
@@ -222,4 +224,39 @@ test('refund delivery order and pending refunds cannot admit a guest', async () 
 	await assert.rejects(refundTicket(api, id, code), /pending/);
 	assert.equal(await checkRefund(api, id, code), 'failed');
 	assert.equal(checkIn(id, code, 'staff'), guest.name);
+});
+
+
+test('My tickets shows the next visit first, keeps history and only exposes usable passes', () => {
+	const ticket = { price: 0, code: 'pass', status: 'issued', email: 'hidden@example.org', payment_id: 'private',
+		starts_at: '2099-06-01', ends_at: '2099-06-02' };
+	const { upcoming, history } = memberTicketList([
+		{ ...ticket, id: 1, status: 'void' },
+		{ ...ticket, id: 2, status: 'reserved', checkout_id: 'secret' },
+		{ ...ticket, id: 3, refunding: true, price: 750 },
+		{ ...ticket, id: 4, status: 'refunded' },
+		{ ...ticket, id: 5, starts_at: '2099-05-01', ends_at: '2099-05-02' },
+		{ ...ticket, id: 6, starts_at: '2099-03-01', ends_at: '2099-03-02', checked_in_at: '2099-03-01' }
+	], '2099-04-01');
+	assert.deepEqual(upcoming.map(t => t.id), [5, 3, 2]);
+	assert.equal(upcoming[0].code, 'pass');
+	assert.equal(upcoming[0].cancelable, true);
+	assert.equal(upcoming[1].status, 'Refund pending');
+	assert.equal(upcoming[2].resume, true);
+	assert.deepEqual(history.map(t => t.status), ['Refunded', 'Attended']);
+	assert.ok([...upcoming.slice(1), ...history].every(t => !t.code && !t.cancelable));
+	assert.doesNotMatch(JSON.stringify({ upcoming, history }), /hidden@example|private|secret/);
+});
+
+test('guest Stripe returns stay on the public event', async () => {
+	const id = publish({ price: '15' });
+	let options;
+	const stripe = { checkout: { sessions: { create: async params => {
+		options = params;
+		return { id: 'cs_guest_return', url: 'https://checkout.example.org/' };
+	} } } };
+	await register(id, guest, stripe, process.env.ORIGIN, true);
+	const back = process.env.ORIGIN + '/community/' + id;
+	assert.equal(options.success_url, back + '?checkout={CHECKOUT_SESSION_ID}');
+	assert.equal(options.cancel_url, back);
 });
