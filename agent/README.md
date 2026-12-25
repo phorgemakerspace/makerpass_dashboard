@@ -1,17 +1,20 @@
 # Connect your AI executive director
 
-Use the local Codex connection first. MakerPass holds the records. This MCP server fetches three reports over HTTP. The optional [briefing skill](makerpass-briefing/SKILL.md) tells the model how to interpret the numbers. ChatGPT web can use the same server through a private tunnel when the workspace supports it.
+Use the local Codex connection first. MakerPass holds the records. This MCP server supports three aggregate reports and a separately authorized list of email addresses. The optional [briefing skill](makerpass-briefing/SKILL.md) tells the model how to interpret the numbers. ChatGPT web can use the same server through a private tunnel when the workspace supports it.
 
-## 1. Set up one reporting identity
+## 1. Choose what the assistant can read
 
 1. Use Node 24 on the machine that will run this server. From the project root run `npm ci --prefix agent`. The agent runs separately from the dashboard container.
-2. Generate a dedicated random value with `openssl rand -hex 32`. Set it as `DIRECTOR_TOKEN` in the MakerPass server environment and restart the server. Keep it distinct from `SCANNER_TOKEN`, Stripe and RFID credentials. Without this value the endpoint denies access.
-3. Outside the repository create a private file such as `~/.config/makerpass/director.env` readable only by the service account (mode 600). Fill in the same token and the origin reachable from the MCP host. Use HTTPS except for loopback. Keep secrets out of chats, source control and skill files.
+2. Set `DIRECTOR_TOKEN` for the reports and/or `NOTIFICATION_EMAILS_TOKEN` for the opted-in email list in the MakerPass server environment. Generate a different secret for each with `openssl rand -hex 32`. Keep them distinct from scanner, Stripe and controller credentials. Restart MakerPass.
+3. Create a private file such as `~/.config/makerpass/director.env` outside the repository, readable only by the service account (mode 600). Copy the matching values for only the tools this connection should expose. Omit the other lines. Use HTTPS except for loopback. Keep secrets out of chats, source control and skill files.
 
 ```dotenv
 MAKERPASS_URL=http://127.0.0.1:3000
-DIRECTOR_TOKEN=replace-with-the-dedicated-random-value
+DIRECTOR_TOKEN=replace-with-the-reporting-secret
+NOTIFICATION_EMAILS_TOKEN=replace-with-the-separate-recipient-secret
 ```
+
+Everyone sharing a connection can use all its tools. Keep the recipient credential on a private connection for authorized staff. Restart the MCP process after changing its environment. To verify with synthetic data from the project root, run `npm run build` then `npm test --prefix agent`.
 
 ## 2. Add the server to Codex
 
@@ -32,11 +35,17 @@ Try asking “Use the MakerPass tools to prepare a 30-day board update. Include 
 
 | Tool | Result |
 | --- | --- |
-| `makerpass_members` | Current membership records, local holds, subscription status counts, additions and newsletter audience size |
+| `makerpass_members` | Current membership records, local holds, subscription status counts, additions and notification recipient count |
 | `makerpass_events` | Total check-ins for events ending in the period, ten most attended and next ten scheduled dates |
 | `makerpass_operations` | Access attempts by outcome, current machine activity and maintenance alert totals |
 
-All take `days` from 1 through 366, default 30, including today in the shop timezone. Event titles are free text and leave the server. Keep personal information out of titles. Tools omit individual profiles, tickets, emails, credentials and RFID values. They cannot change access, send mail or charge customers. Limit the plugin audience to people allowed to see these reports. Anyone sharing the connection has the same view.
+The three reports take `days` from 1 through 366, default 30, including today in the shop timezone. Event titles are free text and leave the server. Keep personal information out of titles. Reports omit individual profiles, tickets, emails and credentials. They cannot change access, send mail or charge customers. Limit the plugin audience to people allowed to see these reports. Anyone sharing the connection has the same view.
+
+### Gmail recipient list
+
+With the recipient credential, ask “Get a fresh list of everyone who opted in to email notifications for Gmail Bcc. Include all pages and give me the total. Do not send anything.”
+
+`makerpass_notification_emails` reads up to 200 addresses at a time, including guests and anyone still opted in after leaving. Call without arguments first, then pass each `nextCursor` as `cursor` until null. If consent changes, discard earlier pages and start again. Each export is a snapshot. Refresh before each mailing. The tool cannot send email or change preferences. Handle opt-out replies in **Members → Export lists**.
 
 ## 3. Optional ChatGPT web connection
 
@@ -53,7 +62,7 @@ tunnel-client doctor --profile makerpass --explain
 tunnel-client run --profile makerpass
 ```
 
-3. Keep the client running. With Tunnels Read + Use, open **ChatGPT → Plugins → + → Add custom MCP server**. Choose **Tunnel**, select the workspace tunnel, review the connection and create the plugin. Confirm only the three expected tools appear. [ChatGPT connection steps](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+3. Keep the client running. With Tunnels Read + Use, open **ChatGPT → Plugins → + → Add custom MCP server**. Choose **Tunnel**, select the workspace tunnel, review the connection and create the plugin. Confirm only the tools you authorized appear. [ChatGPT connection steps](https://developers.openai.com/plugins/deploy/connect-chatgpt)
 4. Enable the plugin for the executive director and add the briefing instructions. Test the example prompt against the dashboard. If tunnels are unavailable, continue using Codex locally. A hosted alternative would need a separate Streamable HTTP MCP transport and [user authentication](https://developers.openai.com/plugins/build/auth).
 
-Remove or rotate `DIRECTOR_TOKEN` on the dashboard and restart to revoke all access. A future write feature should use a separate identity, specific permissions, staff confirmation and an audit log.
+Remove or rotate the corresponding secret on the dashboard and restart to revoke access to those tools. A future write feature should use a separate identity, specific permissions, staff confirmation and an audit log.

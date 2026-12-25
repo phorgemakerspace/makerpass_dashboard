@@ -71,6 +71,7 @@
 				<article class="panel stack">
 					<div class="row">
 						<span class="tag" class:good={c.status === 'published'}>{c.status}</span>
+						{#if actor.admin && c.has_edits}<span class="tag">Unpublished changes</span>{/if}
 						<span class="muted">{c.author_name || 'Administrator'}</span>
 					</div>
 					<h3 class="subheading break-words">{c.title}</h3>
@@ -87,7 +88,7 @@
 					{/if}
 					<div class="row mt-auto">
 						{#if editable}
-							<a class="secondary" href="{actor.base}/{c.course}">{c.status === 'draft' ? 'Edit draft' : 'Manage course'}</a>
+							<a class="secondary" href="{actor.base}/{c.course}">{c.status === 'draft' ? 'Edit draft' : c.status === 'published' ? 'Edit course' : 'Manage course'}</a>
 							<form method="POST" action="?/create">
 								<button name="source" value={c.course} class="textlink">Duplicate</button>
 							</form>

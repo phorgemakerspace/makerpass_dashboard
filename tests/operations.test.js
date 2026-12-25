@@ -9,7 +9,7 @@ process.env.MAIL_FROM = 'club@example.org';
 
 const { getDb, userDb, resourceDb, logDb, maintenanceDb } = await import('../src/lib/database.js');
 const { saveMember } = await import('../src/lib/server/members.js');
-const { scanCard } = await import('../src/lib/access.js');
+const { phoneDecision } = await import('../src/lib/access.js');
 const { submitJob } = await import('../src/lib/server/jobs.js');
 const { completeWaiver, publish, waiverHistory, voidWaiver, attachment } = await import('../src/lib/server/waivers.js');
 const { saveWelcome, queueWelcome, welcomeStatus, processWelcomes, preview } = await import('../src/lib/server/welcome.js');
@@ -17,7 +17,8 @@ const { requestCode, verifyCode, signOut } = await import('../src/lib/server/por
 const { completions, study } = await import('../src/lib/server/lms.js');
 const { applySubscription } = await import('../src/lib/server/stripe.js');
 const db = getDb();
-const person = { name: 'Alex', email: 'alex@example.org', rfid: 'AABBCCDD' };
+const decision = r => phoneDecision(resourceDb.getById(r.lastInsertRowid),userDb.getById(id));
+const person = { name: 'Alex', email: 'alex@example.org' };
 const form = data => new URLSearchParams(data);
 let id, manual, reader;
 beforeEach(() => {
@@ -44,7 +45,7 @@ test('manual usage is scoped, deduplicated, service-aware and independent of acc
 	assert.equal(logDb.counts().total,0);
 	assert.equal(logDb.getTotalUsage(resource).total_minutes,43);
 	assert.equal(maintenanceDb.getMaintenanceStatus(resource)[0].remainingMinutes,7);
-	assert.equal(scanCard(manual.resourceId,person.rfid,{manageSession:true}).reason,'manual_tracking');
+	assert.equal(decision(manual).reason,'manual_tracking');
 	assert.equal(logDb.getActiveSession(resource),undefined);
 	db.exec("UPDATE machine_jobs SET submitted_at='2025-01-01T10:00:00.000Z'");
 	assert.equal(logDb.getTotalUsage(resource,'2025-01-01T11:00:00.000Z').total_minutes,0);
@@ -54,23 +55,23 @@ test('manual usage is scoped, deduplicated, service-aware and independent of acc
 	assert.equal(submitJob(manual.resourceId,id,form({minutes:2,request_id:randomUUID()})),false);
 });
 
-test('required waivers gate both scan paths without trapping a running session', () => {
-	const scan = manageSession => scanCard(reader.resourceId, person.rfid, {manageSession});
+test('required waivers gate QR access without trapping a running session', () => {
+	const scan = () => decision(reader);
 	const prior = publish(form({title:'Shop rules',body:'First version'}));
-	assert.equal(scan(true).type,'session_started');
+	assert.ok(scan().granted);
+	const session = logDb.startSession(id,reader.lastInsertRowid).lastInsertRowid;
 	const waiver = publish(form({title:'Shop rules',body:'Second version',previous:prior,required:'on'}));
-	assert.equal(scan(true).type,'session_ended');
-	assert.equal(scan(true).reason,'waiver_required');
-	assert.equal(scan(false).reason,'waiver_required');
+	assert.ok(logDb.endSession(session,reader.lastInsertRowid,id));
+	assert.equal(scan().reason,'waiver_required');
 	const signature = {waiver,signer:person.name,agree:'yes'};
 	assert.throws(() => completeWaiver(id,form({...signature,waiver:prior})));
 	assert.throws(() => completeWaiver(id,form({...signature,agree:''})));
 	const record = completeWaiver(id,form(signature));
 	assert.throws(() => completeWaiver(id,form(signature)));
-	assert.equal(scan(false).reason,'granted');
+	assert.equal(scan().granted,true);
 	assert.throws(() => voidWaiver(id+1,record));
 	voidWaiver(id,record);
-	assert.equal(scan(false).reason,'waiver_required');
+	assert.equal(scan().reason,'waiver_required');
 	assert.equal(waiverHistory(id).records[0].body,'Second version');
 	assert.equal(waiverHistory(id).pending.length,1);
 });
@@ -89,7 +90,7 @@ test('staff can verify an outside record without exposing its reference or attac
 	completeWaiver(id,form({...signature,reference:'Archive 99'}),true);
 	assert.equal(waiverHistory(id,true).records[0].reference,'Archive 99');
 	assert.equal('reference' in waiverHistory(id).records[0],false);
-	assert.equal(scanCard(reader.resourceId, person.rfid).reason,'granted');
+	assert.equal(decision(reader).granted,true);
 });
 
 test('welcome template renders for manual Gmail, automation is opt-in and deduplicated', async () => {
@@ -153,22 +154,22 @@ test('training blocks only the assigned machine and manual verification is local
 	assert.throws(() => requireCourse(resourceDb.create({name:'Door',type:'door'}),'mill-v1'));
 	requireCourse(reader,'mill-v1');
 	assert.throws(() => requireCourse(reader,'mill-v1'));
-	assert.equal(scanCard(other.resourceId,person.rfid).reason,'granted');
+	assert.equal(decision(other).granted,true);
 	requireCourse(other,'mill-v1');
-	const scan = manageSession => scanCard(reader.resourceId, person.rfid, {manageSession});
-	assert.equal(scan(false).reason,'training_required');
-	assert.equal(scan(true).reason,'training_required');
+	const scan = () => decision(reader);
+	assert.equal(scan().reason,'training_required');
 	assert.equal(logDb.getActiveSession(reader.lastInsertRowid),undefined);
 	const row = memberTraining(id,true).find(item => item.machine_key === reader.resourceId);
 	assert.throws(() => updateTraining({machineKey:other.resourceId}, form({operation:'approve',member:id,requirement:row.requirement_id})));
 	approve(row);
-	assert.equal(scanCard(other.resourceId,person.rfid).reason,'training_required');
+	assert.equal(decision(other).reason,'training_required');
 	assert.equal(completions(id).length,0);
-	assert.equal(scan(true).type,'session_started');
+	assert.ok(scan().granted);
+	const session = logDb.startSession(id,reader.lastInsertRowid).lastInsertRowid;
 	const current = memberTraining(id,true).find(item => item.machine_key === reader.resourceId);
 	approve(current,'revoke');
-	assert.equal(scan(true).type,'session_ended');
-	assert.equal(scan(true).reason,'training_required');
+	assert.ok(logDb.endSession(session,reader.lastInsertRowid,id));
+	assert.equal(scan().reason,'training_required');
 	assert.equal(db.prepare("SELECT COUNT(*) n FROM member_activity WHERE user_id=? AND details LIKE '%mill-v1%'").get(id).n,2);
 });
 
@@ -187,8 +188,8 @@ test('access requires all course IDs and preview and LMS completion cannot bypas
 	assert.equal(preview().granted,true);
 	assert.equal(logDb.counts().total,0);
 	assert.equal(logDb.getActiveSession(reader.lastInsertRowid),undefined);
-	const scan = () => scanCard(reader.resourceId,person.rfid);
-	assert.equal(scan().reason,'granted');
+	const scan = () => decision(reader);
+	assert.equal(scan().granted,true);
 	db.exec('UPDATE users SET enabled=0');
 	assert.equal(scan().reason,'user_disabled');
 	db.exec("UPDATE users SET enabled=1,subscription_status='past_due'");
@@ -207,15 +208,15 @@ test('removing a requirement discards old approvals but keeps independent LMS re
 	configureTraining(reader.resourceId, form({operation:'remove',requirement:row.requirement_id}));
 	requireCourse(reader,'mill-v1');
 	assert.throws(() => approve(row));
-	assert.equal(scanCard(reader.resourceId,person.rfid).reason,'training_required');
+	assert.equal(decision(reader).reason,'training_required');
 	const [next] = memberTraining(id,true);
 	approve(next);
 	db.prepare("INSERT INTO training_completions(member_id,course,title) VALUES(?,'mill-v1','Mill')").run(id);
 	approve(memberTraining(id,true)[0],'revoke');
-	assert.equal(scanCard(reader.resourceId,person.rfid).reason,'granted');
+	assert.equal(decision(reader).granted,true);
 });
 
-test('QR jobs enforce training even for members without RFID permissions or with a stale open form', () => {
+test('QR jobs enforce training even for members without machine permissions or with a stale open form', () => {
 	const makeJob = () => submitJob(manual.resourceId,id,form({minutes:32,request_id:randomUUID()}));
 	assert.equal(makeJob(),true);
 	requireCourse(manual,'shop-v1');

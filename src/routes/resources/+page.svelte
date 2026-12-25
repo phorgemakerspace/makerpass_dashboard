@@ -23,7 +23,7 @@
 		name: '',
 		type: 'door',
 		category: '',
-		mode: 'qr', require_card_present: false,
+		mode: 'qr',
 		enabled: true
 	};
 
@@ -44,14 +44,14 @@
 			name: '',
 			type: 'door',
 			category: '',
-			mode: 'qr', require_card_present: false,
+			mode: 'qr',
 			enabled: true
 		};
 		showAddModal = true;
 	}
 
 	function openEditModal(resource) {
-		editingResource = { ...resource, mode:resource.qr_access ? 'qr' : resource.manual_usage ? 'manual' : 'rfid' };
+		editingResource = { ...resource, mode:resource.manual_usage ? 'manual' : 'qr' };
 		showEditModal = true;
 	}
 
@@ -166,7 +166,7 @@
 								<div class="flex items-start justify-between mb-3">
 									<div class="flex-1">
 										<h3 class="font-medium text-gray-900">{resource.name}</h3>
-										<p class="text-sm text-gray-500">ID: {resource.resource_id} · {resource.qr_access ? 'Rotating QR' : resource.manual_usage ? 'Job label' : 'RFID'}</p>
+										<p class="text-sm text-gray-500">ID: {resource.resource_id} · {resource.manual_usage ? 'Job label' : 'Rotating QR'}</p>
 									</div>
 									<div class="flex items-center space-x-2">
 										<span class="{getConnectionStatusColor(resource.connection_status)} text-lg" title="Connection Status">
@@ -270,7 +270,7 @@
 											<div class="flex items-start justify-between mb-3">
 												<div class="flex-1">
 													<h4 class="font-medium text-gray-900">{resource.name}</h4>
-													<p class="text-sm text-gray-500">ID: {resource.resource_id} · {resource.qr_access ? 'Rotating QR' : resource.manual_usage ? 'Job label' : 'RFID'}</p>
+													<p class="text-sm text-gray-500">ID: {resource.resource_id} · {resource.manual_usage ? 'Job label' : 'Rotating QR'}</p>
 												</div>
 												<div class="flex items-center space-x-2">
 													{#if !resource.manual_usage}<span class="{getConnectionStatusColor(resource.connection_status)} text-lg" title="Connection Status">
@@ -322,11 +322,6 @@
 											</div>
 											
 											{#if resource.requiredCourses}<p class="mt-2 text-xs font-semibold text-amber-800">Training required · {resource.requiredCourses} {resource.requiredCourses === 1 ? 'course' : 'courses'}</p>{/if}
-											{#if resource.require_card_present}
-												<div class="mt-2 text-xs text-gray-500 italic">
-													This machine requires the RFID card to remain present
-												</div>
-											{/if}
 										</div>
 									{/each}
 								</div>

@@ -12,8 +12,24 @@
 		} catch { copied = 'Select the message to copy it.'; }
 	}
 </script>
+{#if data.user.approval_pending || data.user.door}
+	<section class="panel stack">
+		<h2 class="subheading">Member onboarding</h2>
+		{#if data.user.door}
+			<p>{data.user.door} · {data.user.assigned ? 'Assigned' : 'Permission removed'}</p>
+			<p class="muted">{data.user.title} · {data.user.trained ? 'Certified' : 'Training required'}</p>
+			{#if !data.user.has_waiver_policy}<p class="problem">Publish a required waiver in Settings before entry can be granted.</p>{/if}
+		{/if}
+		{#if data.user.approval_pending && !data.user.archived_at}
+			<form method="POST" action="?/approve" use:enhance>
+				<button class="action">Approve membership</button>
+			</form>
+			<p class="muted">Approval leaves billing, local holds and safety requirements in place.</p>
+		{/if}
+	</section>
+{/if}
 <section class="panel stack">
-	<div class="row"><h2 class="subheading">Waivers</h2><a class="textlink" href="/onboarding">Manage templates</a></div>
+	<h2 class="subheading">Waivers</h2>
 	{#each data.waivers.pending as w}
 		<details class="border-t pt-3">
 			<summary class="cursor-pointer font-medium">{w.title} · v{w.revision} <span class="tag">{w.required ? 'Required for access' : 'Unsigned'}</span></summary>

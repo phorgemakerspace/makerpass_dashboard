@@ -1,6 +1,6 @@
-import { queueWelcome } from './welcome.js';
+import { enrollSubscriber } from './onboarding.js';
 import Stripe from 'stripe';
-import { getDb, settingsDb, unassignedCard, userDb } from '../database.js';
+import { getDb, settingsDb, userDb } from '../database.js';
 import { logActivity } from './members.js';
 
 export function getStripeClient() {
@@ -56,17 +56,17 @@ export function applySubscription(customer, subscription, plan, linkId = null, w
 			if (db.prepare('SELECT 1 FROM users WHERE email = ? COLLATE NOCASE').get(email)) return 'conflicts';
 			const a = customer.address;
 			const address = a && [a.line1, a.line2, a.city, a.state, a.postal_code, a.country].filter(Boolean).join(', ');
-			const result = db.prepare('INSERT INTO users (name, email, rfid, address) VALUES (?, ?, ?, ?)')
-				.run(customer.name?.trim() || email.split('@')[0], email, unassignedCard(), address || null);
+			const result = db.prepare('INSERT INTO users (name, email, address) VALUES (?, ?, ?)')
+				.run(customer.name?.trim() || email.split('@')[0], email, address || null);
 			member = userDb.getById(result.lastInsertRowid);
 			created = true;
 		}
 
 		const status = subscription?.status || 'none';
-		const firstActivation = (member.subscription_status === 'incomplete' && member.subscription_id === subscription?.id)
-			|| (member.subscription_status === 'none' && !member.subscription_id);
-		if (welcome && (created || firstActivation) && !member.archived_at && ['active','trialing'].includes(status))
-			queueWelcome(member.id, process.env.ORIGIN, 'stripe');
+		if (welcome && !linkId) {
+			const signup = created || (member.subscription_status === 'incomplete' && member.subscription_id === subscription?.id);
+			enrollSubscriber(member,status,signup);
+		}
 		const ends = subscription?.current_period_end ? new Date(subscription.current_period_end * 1000).toISOString() : null;
 		const cancel = Number(!!subscription?.cancel_at_period_end);
 		const subscriptionId = subscription?.id || null;

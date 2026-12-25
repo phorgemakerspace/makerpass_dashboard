@@ -3,7 +3,7 @@ import { json, redirect } from '@sveltejs/kit';
 import { adminDb, sessionDb } from '$lib/database.js';
 
 // These endpoints authenticate devices or verify Stripe signatures themselves.
-const integrations = new Set(['/api/access', '/api/resource', '/webhooks/stripe', '/api/check-in', '/api/director', '/api/lms']);
+const integrations = new Set(['/webhooks/stripe', '/api/check-in', '/api/director', '/api/lms']);
 
 export function handle({ event, resolve }) {
 	const route = event.route.id;

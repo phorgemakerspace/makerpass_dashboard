@@ -36,7 +36,7 @@ export function initializeOperations(db) {
 			VALUES(1,'Welcome to MakerPass, {{name}}!',
 			'Hi {{name}},
 
-Welcome to the makerspace! Visit your account to review your profile and sign any outstanding waivers.
+Welcome to the makerspace! Use your setup link below to choose a password. In My account, complete your safety training and sign your required waivers before your first visit.
 
 {{account}}
 
@@ -76,4 +76,25 @@ See you in the shop!');
 		);
 	`);
 	db.transaction(() => initializeLearning(db)).immediate();
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS onboarding_policy (
+			id INTEGER PRIMARY KEY CHECK(id=1), door_id INTEGER REFERENCES resources(id),
+			course TEXT REFERENCES courses(course), approval INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT OR IGNORE INTO onboarding_policy(id) VALUES(1);
+		CREATE TABLE IF NOT EXISTS member_onboarding (
+			member_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+			door_id INTEGER REFERENCES resources(id) ON DELETE SET NULL, course TEXT REFERENCES courses(course),
+			approval_pending INTEGER NOT NULL DEFAULT 0, activated_at TEXT
+		);
+		CREATE VIEW IF NOT EXISTS onboarding_status AS
+			SELECT m.*, r.name door, r.enabled door_enabled, c.title, c.status='published' available,
+				EXISTS(SELECT 1 FROM user_resources p WHERE p.user_id=m.member_id AND p.resource_id=m.door_id) assigned,
+				EXISTS(SELECT 1 FROM member_credentials p WHERE p.member_id=m.member_id) has_password,
+				EXISTS(SELECT 1 FROM waivers WHERE retired_at IS NULL AND required=1) has_waiver_policy,
+				EXISTS(SELECT 1 FROM certification_status s WHERE s.member_id=m.member_id
+					AND s.course=m.course AND s.validity='Valid') trained
+			FROM member_onboarding m LEFT JOIN resources r ON r.id=m.door_id
+			LEFT JOIN courses c ON c.course=m.course;
+	`);
 }

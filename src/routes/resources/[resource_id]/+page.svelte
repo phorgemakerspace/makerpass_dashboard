@@ -246,7 +246,7 @@
 		{#if data.resource.qr_access}
 			<section class="panel stack mb-6">
 				<div class="row"><h2 class="subheading">Rotating QR display</h2><span class="tag">{data.paired ? 'Key issued' : 'Setup required'}</span></div>
-				<p class="muted">Use this resource’s key to connect its ESP32. MakerPass sends a single-use link every 30 seconds. Members confirm on their phone.</p>
+				<p class="muted">Use this resource’s key to connect its ESP32. MakerPass sends a single-use link every 30 seconds. Eligible members get access automatically when they open a scan on their phone.</p>
 				{#if data.socket}
 					<p class="text-sm break-all">WebSocket · <code>{data.socket}</code><br/>Resource ID · <code>{data.resource.resource_id}</code></p>
 				{:else}
@@ -327,12 +327,6 @@
 							<div>
 								<dt class="text-sm font-medium text-gray-500">Category</dt>
 								<dd class="text-sm text-gray-900">{data.resource.category}</dd>
-							</div>
-						{/if}
-						{#if data.resource.type === 'machine' && !data.resource.manual_usage && !data.resource.qr_access}
-							<div>
-								<dt class="text-sm font-medium text-gray-500">Card Required During Use</dt>
-								<dd class="text-sm text-gray-900">{data.resource.require_card_present ? 'Yes' : 'No'}</dd>
 							</div>
 						{/if}
 						<div>

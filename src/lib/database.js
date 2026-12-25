@@ -1,3 +1,4 @@
+import { migrateControllers } from './qr-migration.js';
 import { initializeOperations } from './operations-schema.js';
 import { initializeCommunity } from './community-schema.js';
 import { readLogs, countAttempts, calendarRange } from './access-log.js';
@@ -13,19 +14,25 @@ let db;
 export function getDb() {
 	if (!db) {
 		db = new Database(DB_PATH);
-		db.pragma('journal_mode = WAL');
-		initializeDatabase();
+		try {
+			db.pragma('journal_mode = WAL');
+			initializeDatabase();
+		} catch (error) {
+			db.close();
+			db = undefined;
+			throw error;
+		}
 	}
 	return db;
 }
 
 function initializeDatabase() {
+	migrateControllers(db);
 	// Create tables
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS users (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL,
-			rfid TEXT UNIQUE NOT NULL,
 			email TEXT UNIQUE NOT NULL,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
@@ -38,7 +45,6 @@ function initializeDatabase() {
 			enabled BOOLEAN DEFAULT TRUE,
 			connection_status TEXT DEFAULT 'offline' CHECK (connection_status IN ('online', 'offline')),
 			-- Machine-specific fields (NULL for doors)
-			require_card_present BOOLEAN DEFAULT FALSE,
 			category TEXT,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
@@ -85,7 +91,6 @@ function initializeDatabase() {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id INTEGER,
 			resource_id INTEGER NOT NULL,
-			rfid TEXT NOT NULL,
 			success BOOLEAN NOT NULL,
 			access_granted BOOLEAN NOT NULL DEFAULT FALSE,
 			reason TEXT NOT NULL,
@@ -104,7 +109,6 @@ function initializeDatabase() {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			username TEXT UNIQUE NOT NULL,
 			password_hash TEXT NOT NULL,
-			api_key TEXT UNIQUE NOT NULL,
 			primary_color TEXT DEFAULT '#d25a2c',
 			navigation_color TEXT DEFAULT '#2d2d2d',
 			link_color TEXT DEFAULT '#ffffff',
@@ -125,7 +129,6 @@ function initializeDatabase() {
 		CREATE INDEX IF NOT EXISTS idx_access_logs_timestamp ON access_logs (timestamp);
 		CREATE INDEX IF NOT EXISTS idx_access_logs_resource ON access_logs (resource_id);
 		CREATE INDEX IF NOT EXISTS idx_access_logs_user ON access_logs (user_id);
-		CREATE INDEX IF NOT EXISTS idx_users_rfid ON users (rfid);
 		CREATE INDEX IF NOT EXISTS idx_resources_resource_id ON resources (resource_id);
 		CREATE INDEX IF NOT EXISTS idx_resources_type ON resources (type);
 		CREATE INDEX IF NOT EXISTS idx_maintenance_intervals_resource ON maintenance_intervals (resource_id);
@@ -186,18 +189,11 @@ function initializeDatabase() {
 		// Column already exists, ignore the error
 	}
 	
-	// Rename card_present_required to require_card_present for consistency
-	try {
-		db.prepare("ALTER TABLE resources RENAME COLUMN card_present_required TO require_card_present").run();
-	} catch (error) {
-		// Column might not exist or already renamed
-	}
-	
 	// Pre-session installations must gain these fields before building the index.
 	const logColumns = new Set(db.pragma('table_info(access_logs)').map(column => column.name));
 	for (const [name, type] of Object.entries({
 		session_start: 'DATETIME', session_end: 'DATETIME', usage_minutes: 'INTEGER DEFAULT 0',
-		access_method: "TEXT NOT NULL DEFAULT 'rfid'", session_id: 'TEXT', user_name: 'TEXT', access_granted: 'BOOLEAN NOT NULL DEFAULT FALSE'
+		access_method: "TEXT NOT NULL DEFAULT 'legacy'", session_id: 'TEXT', user_name: 'TEXT', access_granted: 'BOOLEAN NOT NULL DEFAULT FALSE'
 	})) {
 		if (!logColumns.has(name)) db.exec(`ALTER TABLE access_logs ADD COLUMN ${name} ${type}`);
 	}
@@ -283,7 +279,6 @@ function initializeDatabase() {
 	}
 	db.exec(`
 		CREATE INDEX IF NOT EXISTS idx_users_customer ON users(customer_id);
-		CREATE INDEX IF NOT EXISTS idx_users_card ON users(rfid COLLATE NOCASE);
 		CREATE TABLE IF NOT EXISTS member_activity (
 			id INTEGER PRIMARY KEY,
 			user_id INTEGER NOT NULL REFERENCES users(id),
@@ -311,7 +306,7 @@ function initializeDatabase() {
 	initializeCommunity(db);
 	initializeOperations(db);
 	if (!db.pragma('table_info(resources)').some(c => c.name === 'qr_access')) {
-		db.exec('ALTER TABLE resources ADD COLUMN qr_access INTEGER NOT NULL DEFAULT 0 CHECK (qr_access=0 OR (manual_usage=0 AND require_card_present=0))');
+		db.exec('ALTER TABLE resources ADD COLUMN qr_access INTEGER NOT NULL DEFAULT 0; UPDATE resources SET qr_access=1 WHERE manual_usage=0');
 	}
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS qr_controllers (
@@ -324,11 +319,6 @@ function initializeDatabase() {
 	`);
 }
 
-export function unassignedCard() {
-	// Preserve the existing NOT NULL / UNIQUE constraint without issuing a usable card.
-	return 'TEMP' + crypto.randomUUID();
-}
-
 export function generateResourceId() {
 	const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 	let result = '';
@@ -336,10 +326,6 @@ export function generateResourceId() {
 		result += chars.charAt(Math.floor(Math.random() * chars.length));
 	}
 	return result;
-}
-
-export function generateApiKey() {
-	return crypto.randomBytes(32).toString('hex');
 }
 
 const scrypt = promisify(crypto.scrypt);
@@ -400,22 +386,16 @@ export const userDb = {
 		return db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 	},
 
-	getByRfid(rfid) {
-		const db = getDb();
-		const matches = db.prepare('SELECT * FROM users WHERE rfid = ? COLLATE NOCASE LIMIT 2').all(rfid);
-		return matches.length === 1 ? matches[0] : null;
-	},
-
 	create(user) {
 		const db = getDb();
-		const stmt = db.prepare('INSERT INTO users (name, rfid, email) VALUES (?, ?, ?)');
-		return stmt.run(user.name, user.rfid, user.email);
+		const stmt = db.prepare('INSERT INTO users (name, email) VALUES (?, ?)');
+		return stmt.run(user.name, user.email);
 	},
 
 	update(id, user) {
 		const db = getDb();
-		const stmt = db.prepare('UPDATE users SET name = ?, rfid = ?, email = ? WHERE id = ?');
-		return stmt.run(user.name, user.rfid, user.email, id);
+		const stmt = db.prepare('UPDATE users SET name = ?, email = ? WHERE id = ?');
+		return stmt.run(user.name, user.email, id);
 	},
 
 	delete(id) {
@@ -451,8 +431,8 @@ export const resourceDb = {
 		const db = getDb();
 		const resourceId = generateResourceId();
 		const stmt = db.prepare(`
-			INSERT INTO resources (resource_id, name, type, enabled, connection_status, require_card_present, category, manual_usage, qr_access)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO resources (resource_id, name, type, enabled, connection_status, category, manual_usage, qr_access)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		`);
 		return { 
 			...stmt.run(
@@ -461,10 +441,9 @@ export const resourceDb = {
 				resource.type,
 				resource.enabled !== false ? 1 : 0,
 				resource.connection_status || 'offline',
-				resource.require_card_present && !resource.manual_usage && !resource.qr_access ? 1 : 0,
 				resource.category || null,
 				resource.type === 'machine' && resource.manual_usage ? 1 : 0,
-				resource.qr_access ? 1 : 0
+				resource.type === 'machine' && resource.manual_usage ? 0 : 1
 			), 
 			resourceId 
 		};
@@ -477,7 +456,6 @@ export const resourceDb = {
 				name = ?, 
 				type = ?, 
 				enabled = ?, 
-				require_card_present = ?, 
 				category = ?, manual_usage = ?, qr_access = ?
 			WHERE id = ?
 		`);
@@ -485,10 +463,9 @@ export const resourceDb = {
 			resource.name, 
 			resource.type,
 			resource.enabled ? 1 : 0,
-			resource.require_card_present && !resource.manual_usage && !resource.qr_access ? 1 : 0,
 			resource.category || null,
 			resource.type === 'machine' && resource.manual_usage ? 1 : 0,
-			resource.qr_access ? 1 : 0,
+			resource.type === 'machine' && resource.manual_usage ? 0 : 1,
 			id
 		);
 	},
@@ -930,15 +907,14 @@ export const logDb = {
 		const db = getDb();
 		const stmt = db.prepare(`
 			INSERT INTO access_logs (
-				user_id, resource_id, rfid, success, access_granted, reason, 
+				user_id, resource_id, success, access_granted, reason,
 				session_id, session_start, session_end, usage_minutes, user_name, access_method
 			) 
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`);
 		return stmt.run(
 			log.user_id || null,
 			log.resource_id,
-			log.rfid,
 			log.success ? 1 : 0,
 			log.success && !(log.session_end && !log.session_start) ? 1 : 0,
 			log.reason || '',
@@ -946,13 +922,13 @@ export const logDb = {
 			log.session_start || null,
 			log.session_end || null,
 			log.usage_minutes || 0,
-			log.user_name || null, log.access_method || 'rfid'
+			log.user_name || null, log.access_method || 'qr'
 		);
 	},
 
-	startSession(userId, resourceId, rfid, method = 'rfid') {
+	startSession(userId, resourceId) {
 		return this.create({
-			user_id: userId, resource_id: resourceId, rfid, access_method: method, success: true,
+			user_id: userId, resource_id: resourceId, success: true,
 			reason: 'Session started', session_start: new Date().toISOString()
 		});
 	},
@@ -967,7 +943,7 @@ export const logDb = {
 				WHERE id = @logId AND resource_id = @resourceId
 					AND session_start IS NOT NULL AND session_end IS NULL
 					AND (@endingUserId IS NULL OR user_id = @endingUserId)
-				RETURNING user_id, resource_id, rfid, access_method
+				RETURNING user_id, resource_id, access_method
 			`).get({ end, logId, resourceId, endingUserId });
 			if (!session) return false;
 
@@ -1018,19 +994,13 @@ export const adminDb = {
 
 	async createInitialAdmin(username, password) {
 		const db = getDb();
-		const apiKey = generateApiKey();
 		const passwordHash = await hashPassword(password);
 		
 		const stmt = db.prepare(`
-			INSERT INTO admin (username, password_hash, api_key) 
-			SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM admin)
+			INSERT INTO admin (username, password_hash)
+			SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM admin)
 		`);
-		return stmt.run(username, passwordHash, apiKey);
-	},
-
-	verifyApiKey(apiKey) {
-		const db = getDb();
-		return db.prepare('SELECT * FROM admin WHERE api_key = ?').get(apiKey);
+		return stmt.run(username, passwordHash);
 	},
 
 	async verifyLogin(username, password) {
@@ -1054,14 +1024,6 @@ export const adminDb = {
 			db.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').run(id);
 			return stmt.run(passwordHash, id);
 		})();
-	},
-
-	regenerateApiKey(id) {
-		const db = getDb();
-		const newApiKey = generateApiKey();
-		const stmt = db.prepare('UPDATE admin SET api_key = ? WHERE id = ?');
-		stmt.run(newApiKey, id);
-		return newApiKey;
 	},
 
 	getAdmin() {

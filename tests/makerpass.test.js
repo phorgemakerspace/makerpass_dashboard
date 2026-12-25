@@ -5,7 +5,7 @@ import { pbkdf2Sync, randomUUID } from 'node:crypto';
 process.env.DB_PATH = ':memory:';
 const { getDb, userDb, permissionDb, resourceDb, logDb, adminDb, sessionDb, maintenanceDb } = await import('../src/lib/database.js');
 const { saveMember } = await import('../src/lib/server/members.js');
-const { scanCard } = await import('../src/lib/access.js');
+const { phoneDecision } = await import('../src/lib/access.js');
 const { applySubscription, syncMembers } = await import('../src/lib/server/stripe.js');
 const { billingAction, billingView, money } = await import('../src/lib/server/billing.js');
 const db = getDb();
@@ -16,7 +16,7 @@ function form(values) {
 	return data;
 }
 
-const vera = { name: 'Vera', email: 'vera@example.org', rfid: 'ab1234de' };
+const vera = { name: 'Vera', email: 'vera@example.org' };
 const customer = { id: 'cus_A', email: vera.email, name: 'Stripe Name' };
 const subscription = {
 	id: 'sub_A', customer: 'cus_A', status: 'active', created: 10,
@@ -48,7 +48,7 @@ test('initial setup is single use and sessions expire and revoke independently',
 
 test('legacy login upgrades the password only on success', async () => {
 	const old = pbkdf2Sync('old-password', 'makerpass-salt', 10000, 64, 'sha512').toString('hex');
-	db.prepare("INSERT INTO admin(username, password_hash, api_key) VALUES('admin', ?, 'key')").run(old);
+	db.prepare("INSERT INTO admin(username, password_hash) VALUES('admin', ?)").run(old);
 	assert.equal(await adminDb.verifyLogin('admin', 'wrong'), null);
 	assert.equal(adminDb.getAdmin().password_hash, old);
 	await adminDb.verifyLogin('admin', 'old-password');
@@ -62,47 +62,43 @@ test('invalid permission rolls back the whole edit', () => {
 	assert.ok(permissionDb.hasAccess(member, machine.id));
 });
 
-test('local members may have no card and placeholders cannot be scanned', () => {
-	const result = saveMember(form({ ...vera, rfid: '', resource_permissions: machine.id }), member);
-	assert.ok(result.success);
-	assert.equal(scanCard(machine.resource_id, userDb.getById(member).rfid).reason, 'invalid_rfid');
-	assert.equal(scanCard(machine.resource_id, vera.rfid).reason, 'invalid_rfid');
+test('new members use only the portal and enabled resources default to rotating QR', () => {
+	assert.equal('rfid' in userDb.getById(member),false);
+	assert.equal(machine.qr_access,1);
+	assert.equal('require_card_present' in machine,false);
 });
 
-test('both protocols enforce holds, subscription state, resource settings and permissions', () => {
-	for (const manageSession of [false, true]) {
-		const scan = () => scanCard(machine.resource_id, vera.rfid, { manageSession });
-		resourceDb.updateStatus(machine.id, false);
-		assert.equal(scan().reason, 'resource_disabled');
-		resourceDb.updateStatus(machine.id, true);
-		db.exec("UPDATE users SET subscription_status='past_due'");
-		assert.equal(scan().reason, 'subscription_inactive');
-		db.exec("UPDATE users SET subscription_status='trialing', enabled=0");
-		assert.equal(scan().reason, 'user_disabled');
-		db.exec("UPDATE users SET enabled=1, archived_at=CURRENT_TIMESTAMP");
-		assert.equal(scan().reason, 'user_disabled');
-		db.exec('UPDATE users SET archived_at=NULL');
-		permissionDb.revoke(member, machine.id);
-		assert.equal(scan().reason, 'access_not_permitted');
-		permissionDb.grant(member, machine.id);
-		assert.equal(scan().type, manageSession ? 'session_started' : 'access_granted');
-	}
+test('QR decisions enforce holds, subscription state, resource settings and permissions', () => {
+	const scan = () => phoneDecision(resourceDb.getById(machine.id),userDb.getById(member));
+	resourceDb.updateStatus(machine.id, false);
+	assert.equal(scan().reason, 'resource_disabled');
+	resourceDb.updateStatus(machine.id, true);
+	db.exec("UPDATE users SET subscription_status='past_due'");
+	assert.equal(scan().reason, 'subscription_inactive');
+	db.exec("UPDATE users SET subscription_status='trialing', enabled=0");
+	assert.equal(scan().reason, 'user_disabled');
+	db.exec("UPDATE users SET enabled=1, archived_at=CURRENT_TIMESTAMP");
+	assert.equal(scan().reason, 'user_disabled');
+	db.exec('UPDATE users SET archived_at=NULL');
+	permissionDb.revoke(member, machine.id);
+	assert.equal(scan().reason, 'access_not_permitted');
+	permissionDb.grant(member, machine.id);
+	assert.ok(scan().granted);
 });
 
 test('sessions are scoped to one member and machine and end once', () => {
-	const scan = card => scanCard(machine.resource_id, card, { manageSession: true });
-	saveMember(form({ name: 'Lee', email: 'lee@example.org', rfid: '11223344', resource_permissions: machine.id }));
-	const { session_id } = scan(vera.rfid);
-	assert.equal(scan('11223344').reason, 'machine_in_use');
-	assert.equal(logDb.endSession(session_id, machine.id + 1), false);
-	assert.equal(logDb.getActiveSession(machine.id).user_id, member);
-	assert.equal(scan(vera.rfid).type, 'session_ended');
-	assert.equal(logDb.endSession(session_id, machine.id), false);
-	assert.equal(logDb.getAll().length, 3);
+	const lee = saveMember(form({name:'Lee',email:'lee@example.org',resource_permissions:machine.id})).id;
+	const session = logDb.startSession(member,machine.id).lastInsertRowid;
+	assert.equal(phoneDecision(machine,userDb.getById(lee)).reason,'machine_in_use');
+	assert.equal(logDb.endSession(session,machine.id+1),false);
+	assert.equal(logDb.getActiveSession(machine.id).user_id,member);
+	assert.equal(logDb.endSession(session,machine.id,member),true);
+	assert.equal(logDb.endSession(session,machine.id),false);
+	assert.equal(logDb.getAll().length,2);
 });
 
 test('maintenance ignores duplicate historical end events and clips time at service', () => {
-	const row = { resource_id: machine.id, rfid: vera.rfid, success: true, usage_minutes: 60,
+	const row = { resource_id: machine.id, success: true, usage_minutes: 60,
 		session_end: '2026-01-01T11:00:00.000Z' };
 	logDb.create({ ...row, session_start: '2026-01-01T10:00:00.000Z' });
 	logDb.create(row);
@@ -193,7 +189,7 @@ test('period-end cancellation and undo retain access while the subscription is a
 			period: userDb.getById(member).subscription_expires });
 		assert.ok((await billingAction(stripe, member, input)).success);
 		assert.equal(userDb.getById(member).cancel_at_period_end, Number(operation === 'cancel'));
-		assert.equal(scanCard(machine.resource_id, vera.rfid).type, 'access_granted');
+		assert.ok(phoneDecision(machine,userDb.getById(member)).granted);
 	}
 });
 
@@ -211,7 +207,7 @@ test('an imported member stays archived through renewal and payment updates', ()
 	const newCustomer = { ...customer, email: 'new@example.org' };
 	assert.equal(applySubscription(newCustomer, subscription, 'Monthly'), 'created');
 	const imported = db.prepare('SELECT * FROM users WHERE customer_id=?').get(customer.id);
-	assert.match(imported.rfid, /^TEMP/);
+	assert.equal('rfid' in imported,false);
 	db.prepare('UPDATE users SET archived_at = CURRENT_TIMESTAMP WHERE id = ?').run(imported.id);
 	applySubscription(newCustomer, { ...subscription, status: 'past_due' }, 'Monthly');
 	applySubscription(newCustomer, subscription, 'Monthly');
@@ -221,7 +217,7 @@ test('an imported member stays archived through renewal and payment updates', ()
 
 test('warning thresholds use remaining minutes for usage intervals', () => {
 	maintenanceDb.createInterval({ resource_id: machine.id, interval_type: 'usage', interval_value: 100, warning_threshold: 40 });
-	logDb.create({ resource_id: machine.id, rfid: vera.rfid, success: true,
+	logDb.create({ resource_id: machine.id, success: true,
 		session_start: '2026-01-01T10:00:00Z', session_end: '2026-01-01T11:00:00Z' });
 	assert.equal(maintenanceDb.getAllMaintenanceAlerts()[0].isWarning, true);
 	assert.equal(maintenanceDb.getMaintenanceStatus(machine.id)[0].remainingMinutes, 40);

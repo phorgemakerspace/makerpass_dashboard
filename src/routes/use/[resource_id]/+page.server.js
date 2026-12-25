@@ -1,12 +1,15 @@
+import { onboardingStatus } from '$lib/server/onboarding.js';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { adminDb, getDb, resourceDb } from '$lib/database.js';
 import { phoneDecision } from '$lib/access.js';
 import { portalSession } from '$lib/server/portal.js';
-import { qrAccess } from '$lib/server/qr-access.js';
+import { missingTraining } from '$lib/server/training.js';
+import { acceptsScan, qrAccess } from '$lib/server/qr-access.js';
 
-export function load({ cookies, params, url }) {
+export function load({ cookies, params, url, request, isDataRequest, setHeaders }) {
+	setHeaders({ 'x-frame-options':'DENY' });
 	const key = params.resource_id;
-	const code = url.searchParams.get('code');
+	const code = acceptsScan(request.headers, isDataRequest) ? url.searchParams.get('code') : null;
 	const session = portalSession(cookies);
 	if (!session) {
 		// Keep the short-lived scan out of the login URL. Signing in never extends it.
@@ -22,12 +25,17 @@ export function load({ cookies, params, url }) {
 	const last = getDb().prepare(`SELECT id,session_start,session_end FROM access_logs
 		WHERE user_id=? AND resource_id=? AND access_method='qr' AND session_start IS NOT NULL
 		ORDER BY id DESC LIMIT 1`).get(user.id,resource.id);
-	const expires = qrAccess.expiry(key,code);
+	const decision = phoneDecision(resource,user);
+	const prerequisites = ['waiver_required','training_required'].includes(decision.reason);
+	const entry = prerequisites && resource.type === 'door' && onboardingStatus(user.id);
+	const missing = prerequisites && resource.type === 'machine' ? missingTraining(user.id,resource.id) : [];
+	if (entry?.door_id === resource.id && !entry.trained)
+		missing.push({course:entry.course,title:entry.title,available:entry.available});
 	return {
 		key, name:resource.name, kind:resource.type, category:resource.category,
 		online:qrAccess.online(key), member:user.name, timezone:adminDb.getTimezone(),
-		code:expires ? code : null, expires, now:Date.now(), last,
-		decision:phoneDecision(resource,user)
+		code:decision.granted && qrAccess.expiry(key,code) ? code : null,
+		now:Date.now(), last, decision, missing
 	};
 }
 

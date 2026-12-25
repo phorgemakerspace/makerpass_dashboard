@@ -11,7 +11,7 @@ const { saveEvent, getEvent, publicEvent, changeStatus, reserveSeat, checkIn, vo
 	await import('../src/lib/server/events.js');
 const { register, settleCheckout, refundTicket, recordRefund } = await import('../src/lib/server/checkout.js');
 const { requestCode, verifyCode, portalSession } = await import('../src/lib/server/portal.js');
-const { setConsent, queueCampaign, previewKey, processMail } = await import('../src/lib/server/mail.js');
+const { setConsent, notificationPage, notificationEmails } = await import('../src/lib/server/notifications.js');
 const { directorReport } = await import('../src/lib/server/director.js');
 const { authorized } = await import('../src/lib/server/service-auth.js');
 const db = getDb();
@@ -32,8 +32,8 @@ test('all log views use the same decision, timestamp and local day beyond a page
 	const resourceId = resourceDb.create({ type: 'door', name: 'Entrance' }).lastInsertRowid;
 	const range = calendarRange('2026-03-08', '2026-03-08', 'America/New_York');
 	assert.deepEqual(range, { from: '2026-03-08 05:00:00', until: '2026-03-09 04:00:00' });
-	const add = db.prepare(`INSERT INTO access_logs(resource_id,rfid,reason,success,access_granted,timestamp,access_time,session_end)
-		VALUES (?,'AAAAAAAA','granted',?,0,?,'2001-01-01',?)`);
+	const add = db.prepare(`INSERT INTO access_logs(resource_id,reason,success,access_granted,timestamp,access_time,session_end)
+		VALUES (?,'granted',?,0,?,'2001-01-01',?)`);
 	for (let i = 0; i < 1001; i++) add.run(resourceId, 1, range.from, null);
 	add.run(resourceId, 0, '2026-03-09 03:59:59', null);
 	add.run(resourceId, 1, range.from, range.from);
@@ -123,7 +123,7 @@ test('expired or failed Checkout releases capacity without issuing a ticket', as
 
 test('codes expire on use, throttle requests, cap guesses and revoke sessions on archive', async () => {
 	const email = 'member@example.org';
-	const id = db.prepare("INSERT INTO users(name, email, rfid) VALUES('Member',?,'ABC12345')").run(email).lastInsertRowid;
+	const id = db.prepare("INSERT INTO users(name, email) VALUES('Member',?)").run(email).lastInsertRowid;
 	let code;
 	const capture = async (_, subject, body) => { code = body.match(/\d{8}/)[0]; };
 	await requestCode(email, 'test', capture);
@@ -145,26 +145,40 @@ test('codes expire on use, throttle requests, cap guesses and revoke sessions on
 	assert.equal(verifyCode(email, code), null);
 });
 
-test('newsletter preview pins the audience and content, opt-outs are rechecked before delivery', async () => {
-	const id = db.prepare("INSERT INTO newsletters(subject,body) VALUES('Shop news','Welcome')").run().lastInsertRowid;
-	const key = () => previewKey(db.prepare('SELECT * FROM newsletters WHERE id=?').get(id),
-		db.prepare('SELECT token FROM subscriptions WHERE enabled=1 ORDER BY email').all());
-	assert.equal(queueCampaign(id, key()), null);
-	setConsent(guest.email, true, 'staff');
-	const stale = key();
-	setConsent('other@example.org', true, 'staff');
-	assert.equal(queueCampaign(id, stale), null);
-	const approved = key();
-	assert.equal(queueCampaign(id, approved), 2);
-	assert.equal(queueCampaign(id, approved), null);
-	setConsent('other@example.org', false, 'unsubscribe link');
-	const sent = [];
-	await processMail(async (email, subject, body) => sent.push({ email, body }));
-	await processMail(async () => assert.fail('duplicate delivery'));
-	assert.equal(sent.length, 1);
-	assert.equal(sent[0].email, guest.email);
-	assert.match(sent[0].body, /\/unsubscribe\/[a-f0-9]{48}/);
-	assert.equal(db.prepare("SELECT COUNT(*) n FROM deliveries WHERE status='skipped'").get().n, 1);
+test('notification exports include only explicit opt-ins, deduplicate email and honor old unsubscribe links', () => {
+	assert.deepEqual(notificationPage(),{emails:[],total:0,nextCursor:null});
+	setConsent(guest.email,true,'verified account');
+	const token = () => db.prepare('SELECT token FROM subscriptions WHERE email=?').get(guest.email).token;
+	const firstToken = token();
+	setConsent(guest.email.toUpperCase(),true,'verified account');
+	setConsent('other@example.org',false,'staff recorded request');
+	assert.throws(() => setConsent('a@example.org,b@example.org',true,'staff recorded request'));
+	assert.deepEqual(notificationEmails(),[guest.email]);
+	assert.equal(token(),firstToken);
+	setConsent(guest.email,false,'unsubscribe link');
+	assert.deepEqual(notificationEmails(),[]);
+	setConsent(guest.email,true,'verified account');
+	assert.notEqual(token(),firstToken);
+	assert.equal(directorReport('members',7).notificationRecipients,1);
+	assert.deepEqual(notificationPage(),{emails:[guest.email],total:1,nextCursor:null});
+	assert.equal(db.prepare('SELECT count(*) n FROM consent_history WHERE email=?').get(guest.email).n,3);
+});
+
+test('multi-page notification exports abort if preferences change mid-list', () => {
+	const initialCount = notificationEmails().length;
+	for (let i=0;i<404;i++) setConsent('guest'+i+'@example.org',true,'verified account');
+	const first = notificationPage();
+	assert.equal(first.emails.length,200);
+	assert.equal(first.total,initialCount+404);
+	const second = notificationPage(first.nextCursor);
+	const last = notificationPage(second.nextCursor);
+	assert.equal(last.nextCursor,null);
+	assert.deepEqual([...first.emails,...second.emails,...last.emails],notificationEmails());
+	setConsent(first.emails[0],false,'unsubscribe link');
+	assert.equal(notificationPage(first.nextCursor),null);
+	assert.equal(notificationPage('bad.cursor'),null);
+	assert.equal(notificationPage().total,initialCount+403);
+	assert.ok(!notificationEmails().includes(first.emails[0]));
 });
 
 test('director and scanner credentials are separate and reports omit individual records', () => {

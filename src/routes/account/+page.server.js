@@ -1,3 +1,4 @@
+import { onboardingStatus } from '$lib/server/onboarding.js';
 import { passwordLogin, changePassword, passwordError, hasPassword } from '$lib/server/accounts.js';
 import { memberTraining } from '$lib/server/training.js';
 import { waiverHistory, completeWaiver } from '$lib/server/waivers.js';
@@ -8,7 +9,8 @@ import { getDb, adminDb, permissionDb } from '$lib/database.js';
 import { logActivity } from '$lib/server/members.js';
 import { action, paidCheckout } from '$lib/server/community.js';
 import { getStripeClient } from '$lib/server/stripe.js';
-import { mailReady, setConsent } from '$lib/server/mail.js';
+import { setConsent } from '$lib/server/notifications.js';
+import { mailReady } from '$lib/server/mail.js';
 import { portalSession, requestCode, verifyCode, signOut, setPortalCookie } from '$lib/server/portal.js';
 import { attendeeTickets, EventProblem, voidTicket } from '$lib/server/events.js';
 import { settleCheckout } from '$lib/server/checkout.js';
@@ -36,6 +38,7 @@ export async function load({ cookies, url }) {
 	const event = Number(url.searchParams.get('event')) || null;
 	if (!session) return { event, display:url.searchParams.get('display'), learn:url.searchParams.get('learn'), codeMode: url.searchParams.get('code') === '1', machine: url.searchParams.get('machine'), mail: mailReady() };
 	const { member, email } = session;
+	const onboarding = member && onboardingStatus(member.id);
 	const stripe = getStripeClient();
 	let tickets = attendeeTickets(email, member?.id ?? null);
 	const checkout = url.searchParams.get('checkout');
@@ -46,7 +49,7 @@ export async function load({ cookies, url }) {
 		} catch { /* The signed webhook can still fulfill the order. */ }
 	}
 	return {
-		email, timezone: adminDb.getTimezone(),
+		email, onboarding, timezone: adminDb.getTimezone(),
 		activeSessions:member && getDb().prepare(`SELECT r.name,r.resource_id,l.session_start FROM access_logs l
 			JOIN resources r ON r.id=l.resource_id WHERE l.user_id=? AND l.access_method='qr'
 			AND l.session_start IS NOT NULL AND l.session_end IS NULL ORDER BY l.id DESC`).all(member.id),
@@ -55,7 +58,7 @@ export async function load({ cookies, url }) {
 		training: member && completions(member.id), machineTraining: member && memberTraining(member.id),
 		member: member && {
 			hasPassword: hasPassword(member.id), name: member.name, address: member.address, billing: billingLabel(member), plan: member.subscription_type,
-			access: accessLabel({ ...member, qr_assigned: permissionDb.hasQrAccess(member.id), needs_waiver: needsWaiver(member.id) }), periodEnd: member.subscription_expires, ending: member.cancel_at_period_end,
+			access: accessLabel({ ...member, ...onboarding, qr_assigned: permissionDb.hasQrAccess(member.id), needs_waiver: needsWaiver(member.id) }), periodEnd: member.subscription_expires, ending: member.cancel_at_period_end,
 			linked: !!(stripe && member.customer_id), restart: canRestart(member) && !!paidCheckout()
 		},
 		subscribed: !!getDb().prepare('SELECT 1 FROM subscriptions WHERE email=? AND enabled=1').get(email),

@@ -90,7 +90,7 @@
 			{/if}
 		{/if}
 	{:else if enabled}
-		<p class="text-gray-600">Link a Stripe customer with this member’s email. Card access will then require an active or trialing subscription.</p>
+		<p class="text-gray-600">Link a Stripe customer with this member’s email. QR access will then require an active or trialing subscription.</p>
 		<form method="POST" action="?/billing" use:enhance={submit} class="flex gap-2 flex-wrap">
 			<input type="hidden" name="operation" value="link" />
 			<input name="customer" aria-label="Stripe customer ID" required placeholder="cus_…" class="flex-1 min-w-0 text-sm rounded-md border-gray-300" />

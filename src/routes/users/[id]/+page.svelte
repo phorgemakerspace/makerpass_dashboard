@@ -2,7 +2,7 @@
 	import TrainingRecord from '$lib/components/TrainingRecord.svelte';
 	import MemberOnboarding from '$lib/components/MemberOnboarding.svelte';
 	import { enhance } from '$app/forms';
-	import { accessLabel, hasCard } from '$lib/membership.js';
+	import { accessLabel } from '$lib/membership.js';
 	import { formatDateTimeShort } from '$lib/utils/datetime.js';
 	import MemberBilling from '$lib/components/MemberBilling.svelte';
 	import Breadcrumb from '$lib/components/Breadcrumb.svelte';
@@ -14,7 +14,7 @@
 
 	function fields(member) {
 		return {
-			name: member.name, email: member.email, rfid: hasCard(member) ? member.rfid : '',
+			name: member.name, email: member.email,
 			enabled: member.enabled ? 'true' : 'false', address: member.address || ''
 		};
 	}
@@ -122,17 +122,6 @@
 
 								<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
 									<div>
-										<label for="rfid" class="block text-sm font-medium text-gray-700 mb-2">RFID (leave blank to unassign)</label>
-										<input
-											type="text"
-											id="rfid"
-											name="rfid"
-											bind:value={formValues.rfid}
-											maxlength="8"
-											class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-										/>
-									</div>
-									<div>
 										<label for="enabled" class="block text-sm font-medium text-gray-700 mb-2">Local access</label>
 										<select
 											id="enabled"
@@ -208,12 +197,6 @@
 								<div>
 									<dt class="text-sm font-medium text-gray-500">Email</dt>
 									<dd class="text-sm text-gray-900 mt-1">{data.user.email}</dd>
-								</div>
-								<div>
-									<dt class="text-sm font-medium text-gray-500">RFID</dt>
-									<dd class="text-sm text-gray-900 mt-1 font-mono bg-gray-50 px-2 py-1 rounded">
-										{hasCard(data.user) ? data.user.rfid : 'Unassigned'}
-									</dd>
 								</div>
 								<div>
 									<dt class="text-sm font-medium text-gray-500">Status</dt>

@@ -14,7 +14,7 @@ export function saveWelcome(data) {
 	const automatic = Number(data.get('automatic') === 'on');
 	if (!subject || /[\r\n]/.test(subject) || subject.length > 160 || !body || body.length > 30000)
 		throw new EventProblem('Enter a valid subject and welcome message.');
-	if (automatic && !mailReady()) throw new EventProblem('Configure email first.');
+	if (automatic && !mailReady() && !template().automatic) throw new EventProblem('Configure email first.');
 	getDb().prepare('UPDATE welcome_template SET subject=?,body=?,automatic=? WHERE id=1').run(subject,body,automatic);
 }
 

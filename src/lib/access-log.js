@@ -1,10 +1,10 @@
 import { DateTime } from 'luxon';
 
 const legacyReasons = new Map(Object.entries({
-	granted: 'Access granted', denied: 'Access denied', invalid_rfid: 'Unknown RFID card',
+	granted: 'Access granted', denied: 'Access denied', invalid_rfid: 'Unknown credential',
 	access_not_permitted: 'Access not granted for this resource', invalid_resource: 'Resource not found',
 	server_error: 'Server error', 'Resource disabled': 'Resource is currently disabled',
-	'Unknown RFID': 'Unknown RFID card', 'User disabled': 'User account is currently disabled',
+	'Unknown RFID': 'Unknown credential', 'User disabled': 'User account is currently disabled',
 	'No permission': 'Access not granted for this resource'
 }));
 
@@ -41,7 +41,7 @@ function selection(filters) {
 export function readLogs(db, filters) {
 	const { where, params } = selection(filters);
 	return db.prepare(`
-		SELECT al.id, al.user_id, al.rfid, al.access_method, al.success, al.reason, al.session_id,
+		SELECT al.id, al.user_id, CASE WHEN al.access_method='qr' THEN 'qr' ELSE 'legacy' END access_method, al.success, al.reason, al.session_id,
 			al.session_start, al.session_end, al.timestamp,
 			CASE WHEN al.session_start IS NOT NULL THEN al.usage_minutes ELSE 0 END AS usage_minutes,
 			COALESCE(u.name, al.user_name) AS user_name, u.email AS user_email,
@@ -51,7 +51,7 @@ export function readLogs(db, filters) {
 		${where} ORDER BY al.timestamp DESC, al.id DESC LIMIT ? OFFSET ?
 	`).all(...params, filters.limit ?? 100, filters.offset ?? 0).map(log => ({
 		...log,
-		reason: legacyReasons.get(log.reason) || log.reason,
+		reason: legacyReasons.get(log.reason) || (log.reason || '').replace(/RFID( card)?/gi,'credential'),
 		outcome: !log.session_start && log.session_end ? 'Ended' : log.success ? 'Granted' : 'Denied'
 	}));
 }

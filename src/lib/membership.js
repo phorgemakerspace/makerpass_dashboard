@@ -3,16 +3,16 @@ export function membershipAllowsAccess(member) {
 	return !member.subscription_status || ['active', 'trialing'].includes(member.subscription_status);
 }
 
-export function hasCard(member) {
-	return /^[0-9a-f]{8}$/i.test(member.rfid);
-}
-
 export function accessLabel(member) {
 	if (member.archived_at) return 'Archived';
 	if (!member.enabled) return 'On hold';
 	if (!membershipAllowsAccess(member)) return 'Billing hold';
+	if (member.approval_pending) return 'Awaiting approval';
 	if (member.needs_waiver) return 'Waiver required';
-	if (!hasCard(member)) return member.qr_assigned ? 'QR access' : 'Needs card';
+	if (member.assigned && !member.has_password) return 'Setup required';
+	if (member.assigned && !member.has_waiver_policy) return 'Waiver unavailable';
+	if (member.assigned && !member.trained) return 'Training required';
+	if (!member.qr_assigned) return 'No QR access';
 	return 'Enabled';
 }
 

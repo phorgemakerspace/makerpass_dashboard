@@ -1,16 +1,15 @@
 <script>
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidateAll, replaceState } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { when } from '$lib/event-format.js';
 	export let data;
 	export let form;
-	let busy = false, tick = Date.now();
+	let busy = false, tick = Date.now(), scanForm, skipped = false;
 	$: offset = data.now - Date.now();
 	$: now = tick + offset;
 	$: last = data.last;
 	$: running = last && !last.session_end;
-	$: remaining = Math.max(0,Math.ceil((data.expires-now)/1000));
 	$: machine = data.kind === 'machine';
 
 	function duration(ms) {
@@ -18,6 +17,20 @@
 		return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':');
 	}
 	onMount(() => {
+		// A scan is a single foreground visit. Polls, history restores and
+		// changes in eligibility must never start a new session.
+		// Wait for SvelteKit to finish hydration before changing history or submitting.
+		queueMicrotask(() => {
+			const code = new URL(location.href).searchParams.get('code');
+			if (code) replaceState(location.pathname, {});
+			if (!scanForm) return;
+			const navigation = performance.getEntriesByType('navigation')[0];
+			if (code === data.code && window.top === window && document.visibilityState === 'visible' &&
+				!document.prerendering && navigation?.type === 'navigate') {
+				scanForm.requestSubmit();
+			} else skipped = true;
+		});
+
 		const clock = setInterval(() => tick = Date.now(),500);
 		const poll = setInterval(() => {
 			if (running && !busy && document.visibilityState === 'visible') invalidateAll();
@@ -25,7 +38,7 @@
 		return () => { clearInterval(clock); clearInterval(poll); };
 	});
 
-	function confirmAction({cancel}) {
+	function submitAccess({cancel}) {
 		if (busy) return cancel();
 		busy = true;
 		return async ({result,update}) => {
@@ -47,7 +60,7 @@
 		</div>
 		<div><h1 class="heading">{data.name}</h1><p class="muted mt-1 break-words">Signed in as {data.member}</p></div>
 		{#if busy}
-			<p class="notice" role="status">Waiting for the controller…</p>
+			<p class="notice" role="status">{running ? 'Ending session…' : machine ? 'Starting session…' : 'Unlocking door…'}</p>
 		{:else if form?.error}
 			<p class="problem" role="alert">{form.error}</p>
 		{:else if form?.message}
@@ -60,37 +73,42 @@
 				<p class="text-xs text-gray-300">Started {when(last.session_start,data.timezone)}</p>
 			</div>
 			{#if !data.online}<p class="problem">No connection. Verify the machine is off locally and contact staff. The session is still open.</p>{/if}
-			<form method="POST" use:enhance={confirmAction}>
+			<form method="POST" use:enhance={submitAccess}>
 				<input type="hidden" name="session" value={last.id}/>
 				<button class="action w-full min-h-12" name="operation" value="stop" disabled={busy || !data.online}>End session</button>
 			</form>
 			<p class="muted">Use the machine’s local stop controls first. You can reopen this page from My account.</p>
 		{:else if !data.decision.granted}
-			{#if data.decision.reason === 'training_required'}
-				<h2 class="subheading">Training required</h2>
-				<p class="muted">Complete your required training, then scan the display again.</p>
-				<a class="action" href="/learning">Open learning</a>
-			{:else if data.decision.reason === 'waiver_required'}
-				<p class="problem">Complete your required waiver in My account and scan again.</p>
+			{#if data.decision.reason === 'waiver_required' || data.missing.length}
+				{#if data.decision.reason === 'waiver_required'}
+					<h2 class="subheading">Waiver required</h2>
+					<a class="action" href="/account#waivers">Review and sign waivers</a>
+				{/if}
+				{#if data.missing.length}
+					<h2 class="subheading">Training required</h2>
+					{#each data.missing as item}
+						<div class="stack gap-2">
+							<p class="break-words">{item.title}</p>
+							{#if item.available}
+								<a class="action" href="/learning/{item.course}">Open training</a>
+							{:else}
+								<p class="muted">Contact staff for training.</p>
+							{/if}
+						</div>
+					{/each}
+				{/if}
+				<p class="muted">Once you’ve completed the requirements, scan the display again.</p>
 			{:else}
 				<p class="problem">{data.decision.message}</p>
 			{/if}
-		{:else if data.code && remaining > 0}
-			<div class="border-t pt-4 stack">
-				<p class="text-sm">Confirm only if you are at this {data.kind} and the name matches the display.</p>
-				<form method="POST" use:enhance={confirmAction}>
-					<input type="hidden" name="code" value={data.code}/>
-					<button class="action w-full min-h-12" name="operation" value={machine ? 'start' : 'unlock'} disabled={busy}>
-						{machine ? 'Start session' : 'Unlock door'}
-					</button>
-				</form>
-				<div class="stack gap-1">
-					<progress class="w-full h-2 accent-[var(--primary-color)]" max="30" value={remaining} aria-label="Time to confirm"></progress>
-					<p class="muted tabular-nums">Code expires in {remaining}s</p>
-				</div>
-			</div>
+		{:else if data.code && !skipped && !form}
+			<form hidden method="POST" action="/use/{data.key}" bind:this={scanForm} use:enhance={submitAccess}>
+				<input type="hidden" name="code" value={data.code}/>
+				<input type="hidden" name="operation" value={machine ? 'start' : 'unlock'}/>
+			</form>
+			<noscript><p class="problem">Enable JavaScript and scan the display again.</p></noscript>
 		{:else if !busy && !form?.message && !form?.error}
-			<p class="problem">{data.online ? 'Code expired or already used. Scan the current display.' : 'Controller offline. Check the local display or contact staff.'}</p>
+			<p class="problem">{data.online ? 'Code expired or unavailable. Scan the current display in your browser.' : 'Controller offline. Check the local display or contact staff.'}</p>
 		{/if}
 	</section>
 	{#if last?.session_end}

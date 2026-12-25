@@ -1,4 +1,7 @@
 <script>
+	import OnboardingSettings from '$lib/components/OnboardingSettings.svelte';
+	import WelcomeSettings from '$lib/components/WelcomeSettings.svelte';
+	import WaiverSettings from '$lib/components/WaiverSettings.svelte';
 	import { deserialize, enhance } from '$app/forms';
 	import { page } from '$app/stores';
 	import { replaceState } from '$app/navigation';
@@ -11,40 +14,24 @@
 	export let data;
 	export let form;
 
-	function copyApiKey() {
-		navigator.clipboard.writeText(data.apiKey).then(() => {
-			alert('API key copied to clipboard!');
-		}).catch(err => {
-			console.error('Failed to copy API key:', err);
-			alert('Failed to copy API key');
-		});
-	}
-
-	function regenerateApiKey() {
-		if (confirm('Are you sure you want to regenerate the API key? This will invalidate the current key and require updating all RFID controllers.')) {
-			const form = document.createElement('form');
-			form.method = 'POST';
-			form.action = '?/regenerateApiKey';
-			
-			const input = document.createElement('input');
-			input.type = 'hidden';
-			input.name = 'admin_id';
-			input.value = data.adminId;
-			
-			form.appendChild(input);
-			document.body.appendChild(form);
-			form.submit();
-		}
-	}
-
 	// Tab management
-	let activeTab = $page.url.searchParams.get('tab') || 'api';
+	let activeTab = $page.url.searchParams.get('tab') || 'onboarding';
 	
 	$: tabs = [
 		{ 
-			id: 'api', 
-			label: 'API',
+			id: 'onboarding',
+			label: 'Onboarding',
 			icon: '<svg class="mr-3 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>'
+		},
+		{
+			id: 'waivers',
+			label: 'Waivers',
+			icon: '<svg class="mr-3 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linejoin="round" stroke-width="2" d="M5 3h10l4 4v14H5zM9 10h6M9 14h6M9 18h3"/></svg>'
+		},
+		{
+			id: 'welcome',
+			label: 'Welcome email',
+			icon: '<svg class="mr-3 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>'
 		},
 		{ 
 			id: 'theme', 
@@ -67,20 +54,16 @@
 			icon: '<svg class="mr-3 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>'
 		},
 		{ 
-			id: 'email', 
-			label: 'Email',
-			icon: '<svg class="mr-3 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>'
-		},
-		{ 
 			id: 'stripe', 
 			label: 'Stripe',
 			icon: '<svg class="mr-3 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" /></svg>'
 		}
 	];
 	
-	$: if (!tabs.some(tab => tab.id === activeTab)) activeTab = 'api';
+	$: if (!tabs.some(tab => tab.id === activeTab)) activeTab = 'onboarding';
 
 	function handleTabChange(event) {
+		form = null;
 		activeTab = event.detail.activeTab;
 		const url = new URL($page.url);
 		url.searchParams.set('tab', activeTab);
@@ -145,7 +128,6 @@
 		<div class="mb-6 sm:mb-8">
 			<h1 class="text-2xl sm:text-3xl font-bold text-gray-900">Settings</h1>
 			<p class="text-gray-600 mt-2 text-sm sm:text-base">Configure your MakerPass dashboard settings</p>
-			<a class="textlink" href="/onboarding">Waivers &amp; welcome emails →</a>
 		</div>
 
 		{#if form?.error}
@@ -156,7 +138,7 @@
 			</div>
 		{/if}
 
-		{#if form?.success}
+		{#if form?.message}
 			<div class="mb-4 rounded-md bg-green-50 p-4">
 				<div class="text-sm text-green-700">
 					{form.message}
@@ -165,9 +147,9 @@
 		{/if}
 
 		<!-- Settings Layout with Tabs -->
-		<div class="flex flex-col lg:flex-row gap-6">
+		<div class="flex flex-col lg:flex-row gap-6 min-w-0">
 			<!-- Tab Navigation -->
-			<div class="lg:w-64 flex-shrink-0">
+			<div class="lg:w-64 flex-shrink-0 min-w-0">
 				<!-- Mobile horizontal tabs -->
 				<div class="lg:hidden mb-4">
 					<TabNavigation 
@@ -193,42 +175,12 @@
 
 			<!-- Tab Content -->
 			<div class="flex-1 min-w-0">
-				<!-- API Configuration Section -->
-				{#if activeTab === 'api'}
-					<div class="bg-white p-4 sm:p-6 rounded-lg shadow">
-						<h2 class="text-lg font-medium text-gray-900 mb-4">API Configuration</h2>
-						<div class="space-y-4">
-							<div>
-								<label for="api_key" class="block text-sm font-medium text-gray-700 mb-2">API Key</label>
-								<div class="flex flex-col sm:flex-row items-start sm:items-center space-y-2 sm:space-y-0 sm:space-x-2">
-									<input
-										type="text"
-										id="api_key"
-										value={data.apiKey}
-										readonly
-										class="flex-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm bg-gray-50 font-mono text-sm break-all"
-									/>
-									<div class="flex space-x-2 w-full sm:w-auto">
-										<button
-											on:click={copyApiKey}
-											class="flex-1 sm:flex-none bg-gray-600 hover:bg-gray-700 text-white px-3 py-2 rounded-md text-sm font-medium"
-										>
-											Copy
-										</button>
-										<button
-											on:click={regenerateApiKey}
-											class="flex-1 sm:flex-none bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-md text-sm font-medium"
-										>
-											Regenerate
-										</button>
-									</div>
-								</div>
-								<p class="mt-2 text-sm text-gray-500">
-									This API key is required for all RFID controller requests. Keep it secure and update your controllers when regenerated.
-								</p>
-							</div>
-						</div>
-					</div>
+				{#if activeTab === 'onboarding'}
+					<OnboardingSettings {data}/>
+				{:else if activeTab === 'waivers'}
+					<WaiverSettings {data}/>
+				{:else if activeTab === 'welcome'}
+					<WelcomeSettings {data}/>
 				{/if}
 
 				{#if activeTab === 'theme'}
@@ -479,98 +431,6 @@
 								</form>
 							</div>
 						</div>
-					</div>
-				{/if}
-
-				<!-- Email Settings Section -->
-				{#if activeTab === 'email'}
-					<div class="bg-white p-4 sm:p-6 rounded-lg shadow">
-						<h2 class="text-lg font-medium text-gray-900 mb-4">Email Settings</h2>
-						
-						<form method="POST" action="?/updateEmailSettings" use:enhance>
-							<input type="hidden" name="admin_id" value={data.adminId} />
-							<div class="space-y-4">
-								<div>
-									<label for="smtp_host" class="block text-sm font-medium text-gray-700">SMTP Host</label>
-									<input
-										type="text"
-										id="smtp_host"
-										name="smtp_host"
-										value={data.settings?.smtp_host || ''}
-										class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-										placeholder="smtp.example.com"
-									/>
-								</div>
-								<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-									<div>
-										<label for="smtp_port" class="block text-sm font-medium text-gray-700">SMTP Port</label>
-										<input
-											type="number"
-											id="smtp_port"
-											name="smtp_port"
-											value={data.settings?.smtp_port || ''}
-											class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-											placeholder="587"
-										/>
-									</div>
-									<div>
-										<label for="smtp_security" class="block text-sm font-medium text-gray-700">Security</label>
-										<select
-											id="smtp_security"
-											name="smtp_security"
-											class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-										>
-											<option value="">None</option>
-											<option value="tls" selected={data.settings?.smtp_security === 'tls'}>TLS</option>
-											<option value="ssl" selected={data.settings?.smtp_security === 'ssl'}>SSL</option>
-										</select>
-									</div>
-								</div>
-								<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-									<div>
-										<label for="smtp_user" class="block text-sm font-medium text-gray-700">SMTP Username</label>
-										<input
-											type="text"
-											id="smtp_user"
-											name="smtp_user"
-											value={data.settings?.smtp_user || ''}
-											class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-											placeholder="user@example.com"
-										/>
-									</div>
-									<div>
-										<label for="smtp_pass" class="block text-sm font-medium text-gray-700">SMTP Password</label>
-										<input
-											type="password"
-											id="smtp_pass"
-											name="smtp_pass"
-											value={data.settings?.smtp_pass || ''}
-											class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-											placeholder="••••••••"
-										/>
-									</div>
-								</div>
-								<div>
-									<label for="from_email" class="block text-sm font-medium text-gray-700">From Email Address</label>
-									<input
-										type="email"
-										id="from_email"
-										name="from_email"
-										value={data.settings?.from_email || ''}
-										class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-										placeholder="noreply@example.com"
-									/>
-								</div>
-							</div>
-							<div class="mt-6 flex justify-end">
-								<button
-									type="submit"
-									class="btn-primary px-4 py-2 text-sm font-medium text-white rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2"
-								>
-									Save Email Settings
-								</button>
-							</div>
-						</form>
 					</div>
 				{/if}
 

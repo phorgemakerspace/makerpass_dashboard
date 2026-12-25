@@ -13,13 +13,13 @@ const websocketPath = isInBuild ? '../src/lib/websocket.js' : './src/lib/websock
 // Allow a 5 MiB signed waiver plus multipart overhead.
 process.env.BODY_SIZE_LIMIT ??= '6291456';
 const { handler } = await import(handlerPath);
-const { rfidWebSocket } = await import(websocketPath);
+const { initControllers } = await import(websocketPath);
 
-const { mailReady, processMail } = await import(isInBuild ? '../src/lib/server/mail.js' : './src/lib/server/mail.js');
+const { mailReady } = await import(isInBuild ? '../src/lib/server/mail.js' : './src/lib/server/mail.js');
 const { processWelcomes } = await import(isInBuild ? '../src/lib/server/welcome.js' : './src/lib/server/welcome.js');
 if (mailReady()) {
 	const drain = async () => {
-		try { await processWelcomes(); await processMail(); }
+		try { await processWelcomes(); }
 		catch { console.error('Email queue unavailable'); }
 		finally { setTimeout(drain, 5000).unref(); }
 	};
@@ -39,7 +39,7 @@ server.timeout = 900000; // 15 minutes total timeout
 
 // Initialize WebSocket server
 console.log('Initializing WebSocket server...');
-rfidWebSocket.init(server);
+initControllers(server);
 
 // Start the server
 server.listen(port, host, () => {

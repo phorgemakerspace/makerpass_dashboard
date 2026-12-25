@@ -20,7 +20,7 @@
 				<div class="row mt-auto pt-3 border-t"><span class="muted">{event.available ? event.available + ' seats left' : 'Full'}</span><span class="textlink">View details →</span></div>
 			</a>
 		{:else}
-			<p class="panel muted sm:col-span-2">No upcoming dates in this view. <a class="textlink" href="/account">Sign in for newsletter updates</a>.</p>
+			<p class="panel muted sm:col-span-2">No upcoming dates in this view. <a class="textlink" href="/account#notifications">Manage email notifications</a>.</p>
 		{/each}
 	</div>
 </div>

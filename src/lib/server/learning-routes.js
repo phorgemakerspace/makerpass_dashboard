@@ -3,6 +3,7 @@ import { adminDb, getDb, sessionDb } from '../database.js';
 import { portalSession } from './portal.js';
 import { action } from './community.js';
 import { roles, studio, editorCourse, assignRoles, createCourse, saveCourse } from './courses.js';
+import { uploadPart } from './learning-files.js';
 import { reviewTraining } from './lms.js';
 
 export function learner(cookies, course) {
@@ -57,5 +58,11 @@ export function studioActions(admin) {
 }
 
 export function editorActions(admin) {
-	return { save: staffAction(admin,(actor,form,params) => saveCourse(actor,params.course,form)) };
+	return {
+		save: staffAction(admin,(actor,form,params) => saveCourse(actor,params.course,form)),
+		upload: async ({ cookies, request, params }) => {
+			const actor = staff(cookies,admin);
+			return action(async () => uploadPart(actor, params.course, await request.formData()));
+		}
+	};
 }

@@ -40,7 +40,7 @@
 				<section class="panel stack text-center border-t-4" style="border-top-color:var(--primary-color)">
 					<p class="eyebrow mt-3">Certificate of completion</p>
 					<strong class="text-3xl break-words">{data.name}</strong>
-					<h2 class="text-xl font-semibold break-words">{course.title}</h2>
+					<h2 class="text-xl font-semibold break-words">{cert.title}</h2>
 					<p class="muted">{cert.issuer || 'Imported course completion'}{p?.score != null ? ' · Quiz '+p.score+'%' : ''}</p>
 					{#if p?.feedback}<p class="muted break-words">{p.feedback}</p>{/if}
 					<div class="border-y py-4 text-sm">
@@ -48,6 +48,7 @@
 						<p>{cert.expires_at ? 'Expires '+cert.expires_at+' UTC' : 'No expiry'}</p>
 					</div>
 					<p class="text-xs font-mono break-all text-gray-500">{cert.certificate}</p>
+					{#if data.onboarding}<a href="/account" class="action print:hidden">Continue onboarding</a>{/if}
 					<button class="secondary self-center print:hidden" on:click={() => window.print()}>Print certificate</button>
 				</section>
 			{:else}

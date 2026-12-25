@@ -1,3 +1,4 @@
+import { onboardingStatus, approveMember } from '$lib/server/onboarding.js';
 import { memberTraining, updateTraining } from '$lib/server/training.js';
 import { action } from '$lib/server/community.js';
 import { attachment, completeWaiver, voidWaiver, waiverHistory, today } from '$lib/server/waivers.js';
@@ -23,7 +24,7 @@ export async function load({ params, url }) {
 		training: completions(member.id), machineTraining: memberTraining(member.id,true),
 		waivers: waiverHistory(member.id,true), today: today(),
 		hasPassword: hasPassword(member.id), welcome: preview(member,url.origin), delivery: welcomeStatus(member.id), mail: mailReady(),
-		user: { ...member, qr_assigned: permissionDb.hasQrAccess(member.id), needs_waiver: needsWaiver(member.id), permissions: permissionDb.getUserPermissions(member.id) },
+		user: { ...member, ...onboardingStatus(member.id), qr_assigned: permissionDb.hasQrAccess(member.id), needs_waiver: needsWaiver(member.id), permissions: permissionDb.getUserPermissions(member.id) },
 		allResources: db.prepare('SELECT id, name, type FROM resources ORDER BY name').all(),
 		recentActivity: logDb.getAll({ userId: member.id, limit: 10 }),
 		registrations: attendeeTickets(null, member.id),
@@ -36,6 +37,7 @@ export async function load({ params, url }) {
 }
 
 export const actions = {
+	approve: ({params}) => action(() => approveMember(Number(params.id))),
 	training: ({ params, request }) => action(async () =>
 		updateTraining({ memberId: Number(params.id) }, await request.formData())),
 	external: ({ params, request }) => action(async () => {

@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 process.env.DB_PATH = ':memory:';
 process.env.ORIGIN = 'https://shop.example.org';
 const { getDb, resourceDb, userDb, permissionDb, logDb } = await import('../src/lib/database.js');
-const { qrAccess:hub, pairController } = await import('../src/lib/server/qr-access.js');
-const { phoneDecision, scanCard } = await import('../src/lib/access.js');
-const { configureTraining, updateTraining } = await import('../src/lib/server/training.js');
+const { acceptsScan, qrAccess:hub, pairController } = await import('../src/lib/server/qr-access.js');
+const { phoneDecision } = await import('../src/lib/access.js');
+const { configureTraining, updateTraining, missingTraining } = await import('../src/lib/server/training.js');
 const db = getDb();
 let door, machine, owner, other;
 const form = data => new URLSearchParams(data);
@@ -33,8 +33,8 @@ beforeEach(() => {
 	db.exec('DELETE FROM access_logs; DELETE FROM resources; DELETE FROM training_completions; DELETE FROM users; DELETE FROM waivers');
 	door=create('Entry','door');
 	machine=create('Mill','machine');
-	owner=userDb.create({name:'Casey',email:'casey@example.org',rfid:'TEMP-1'}).lastInsertRowid;
-	other=userDb.create({name:'River',email:'river@example.org',rfid:'1234ABCD'}).lastInsertRowid;
+	owner=userDb.create({name:'Casey',email:'casey@example.org'}).lastInsertRowid;
+	other=userDb.create({name:'River',email:'river@example.org'}).lastInsertRowid;
 	for (const user of [owner,other]) for (const r of [door,machine]) permissionDb.grant(user,r.id);
 });
 afterEach(() => {
@@ -61,10 +61,9 @@ test('controller keys and challenges are scoped, rotated and invalidated on reco
 	pairController(door.resource_id);
 	assert.equal(hub.online(door.resource_id),false);
 	assert.equal(connect(door,key).last.type,'auth_error');
-	assert.equal(scanCard(machine.resource_id,'1234ABCD',{manageSession:true}).reason,'qr_required');
 });
 
-test('a phone without RFID can unlock exactly once, only after a matching acknowledgement', async () => {
+test('a signed-in member can unlock exactly once, only after a matching acknowledgement', async () => {
 	const display=connect(door);
 	const request={operation:'unlock',code:display.code};
 	const first=hub.execute(door.resource_id,owner,request);
@@ -80,7 +79,7 @@ test('a phone without RFID can unlock exactly once, only after a matching acknow
 	assert.ok((await hub.execute(door.resource_id,owner,request)).error);
 	assert.equal(logDb.counts().granted,1);
 	assert.equal(logDb.getAll()[0].access_method,'qr');
-	assert.equal(logDb.getAll()[0].rfid,'');
+	assert.equal('rfid' in logDb.getAll()[0],false);
 	assert.equal(logDb.getActiveSession(door.id),undefined);
 });
 
@@ -171,4 +170,29 @@ test('failure and late acknowledgement never grant access, offline stops remain 
 	hub.receive(restored,{type:'session_end',session_id:sessionId});
 	assert.equal(restored.last.type,'qr_code');
 	assert.equal(logDb.getActiveSession(machine.id),undefined);
+});
+
+test('only browser scans and same-origin login returns can carry live display codes', () => {
+	const direct = { 'sec-fetch-site':'none', 'sec-fetch-dest':'document' };
+	const login = { 'sec-fetch-site':'same-origin', 'sec-fetch-dest':'empty' };
+	assert.equal(acceptsScan(new Headers(direct),false),true);
+	assert.equal(acceptsScan(new Headers(login),true),true);
+	assert.equal(acceptsScan(new Headers(login),false),false);
+	for (const extra of [
+		{ 'sec-fetch-site':'cross-site' }, { 'sec-fetch-site':'same-site' },
+		{ 'sec-fetch-dest':'iframe' }, { purpose:'prefetch' }, { 'sec-purpose':'prefetch;prerender' }
+	]) assert.equal(acceptsScan(new Headers({...direct,...extra}),false),false);
+	assert.equal(acceptsScan(new Headers(),false),false);
+});
+
+test('scan prerequisites identify only missing courses and distinguish staff-only training', () => {
+	for (const course of ['getting-started-v1','local-only']) {
+		configureTraining(machine.resource_id,form({operation:'add',course,title:'In person'}));
+	}
+	const missing = () => missingTraining(owner,machine.id).map(m => [m.course,m.available]);
+	assert.deepEqual(missing(),[['local-only',0],['getting-started-v1',1]]);
+	db.prepare("INSERT INTO training_completions(member_id,course,title) VALUES(?,'getting-started-v1','Intro')").run(owner);
+	assert.deepEqual(missing(),[['local-only',0]]);
+	assert.equal(missingTraining(other,machine.id).length,2);
+	assert.deepEqual(missingTraining(owner,door.id),[]);
 });

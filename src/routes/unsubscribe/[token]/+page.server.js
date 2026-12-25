@@ -1,5 +1,5 @@
 import { getDb } from '$lib/database.js';
-import { setConsent } from '$lib/server/mail.js';
+import { setConsent } from '$lib/server/notifications.js';
 
 export const actions = {
 	default: ({ params }) => {

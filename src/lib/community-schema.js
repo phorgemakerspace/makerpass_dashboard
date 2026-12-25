@@ -52,14 +52,6 @@ export function initializeCommunity(db) {
 			id INTEGER PRIMARY KEY, email TEXT NOT NULL, enabled INTEGER NOT NULL,
 			source TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
 		);
-		CREATE TABLE IF NOT EXISTS newsletters (
-			id INTEGER PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL,
-			created_at TEXT DEFAULT CURRENT_TIMESTAMP, sent_at TEXT
-		);
-		CREATE TABLE IF NOT EXISTS deliveries (
-			id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES newsletters(id),
-			email TEXT NOT NULL COLLATE NOCASE, status TEXT DEFAULT 'queued', UNIQUE(campaign_id,email)
-		);
-		CREATE INDEX IF NOT EXISTS mail_queue ON deliveries(status);
+		CREATE INDEX IF NOT EXISTS notification_recipients ON subscriptions(email) WHERE enabled=1;
 	`);
 }

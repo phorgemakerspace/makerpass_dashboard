@@ -1,11 +1,16 @@
 import { getDb, resourceDb, userDb } from '../database.js';
-import { needsTraining, previewCard, phoneDecision } from '../access.js';
+import { needsTraining, phoneDecision } from '../access.js';
 import { EventProblem } from './events.js';
 import { logActivity } from './members.js';
 
 export function memberTraining(id, staff = false) {
 	const fields = staff ? '*' : 'machine,title,course,trained,expires_at';
 	return getDb().prepare('SELECT ' + fields + ' FROM machine_training WHERE member_id=? ORDER BY machine,title').all(id);
+}
+
+export function missingTraining(memberId, resourceId) {
+	return getDb().prepare(`SELECT course,title,EXISTS(SELECT 1 FROM courses c WHERE c.course=machine_training.course AND c.status='published') available FROM machine_training
+		WHERE member_id=? AND resource_id=? AND trained=0 ORDER BY title`).all(memberId,resourceId);
 }
 
 export function machineTraining(resource) {
@@ -18,7 +23,7 @@ export function machineTraining(resource) {
 		)) ORDER BY u.name COLLATE NOCASE`).all(resource.manual_usage, resource.id);
 	const records = db.prepare('SELECT * FROM machine_training WHERE resource_id=?').all(resource.id);
 	const courses = db.prepare("SELECT course,title FROM courses WHERE status='published' ORDER BY title").all();
-	return { qr: !!resource.qr_access, manual: !!resource.manual_usage, requirements, members, records, courses };
+	return { manual: !!resource.manual_usage, requirements, members, records, courses };
 }
 
 export function configureTraining(machineKey, form) {
@@ -53,7 +58,7 @@ export function updateTraining(scope, form) {
 	return db.transaction(() => {
 		const id = scope.memberId ?? Number(form.get('member'));
 		const key = scope.machineKey ?? form.get('machine');
-		const person = db.prepare(`SELECT u.name,u.rfid,r.name machine,r.id resource_id,r.manual_usage,r.qr_access,r.enabled
+		const person = db.prepare(`SELECT u.name,r.name machine,r.id resource_id,r.manual_usage,r.enabled
 			FROM users u JOIN resources r ON r.manual_usage=1 OR EXISTS (
 				SELECT 1 FROM user_resources p WHERE p.user_id=u.id AND p.resource_id=r.id
 			)
@@ -66,13 +71,8 @@ export function updateTraining(scope, form) {
 				const decision = !person.enabled ? 'Machine disabled' : granted ? 'Job logging allowed' : 'Training required';
 				return { preview: { member: id, granted, decision } };
 			}
-			if (person.qr_access) {
-				const result = phoneDecision(resourceDb.getById(person.resource_id),userDb.getById(id));
-				return { preview:{member:id, granted:result.granted, decision:result.granted ? 'Eligible to scan' : result.message} };
-			}
-			const { granted, reason } = previewCard(key, person.rfid);
-			const decision = granted ? 'Access granted' : 'Access denied · ' + reason;
-			return { preview: { member: id, granted, decision } };
+			const result = phoneDecision(resourceDb.getById(person.resource_id),userDb.getById(id));
+			return { preview:{member:id, granted:result.granted, decision:result.granted ? 'Eligible to scan' : result.message} };
 		}
 		const row = db.prepare('SELECT * FROM machine_training WHERE member_id=? AND resource_id=? AND requirement_id=?')
 			.get(id,person.resource_id,Number(form.get('requirement')));

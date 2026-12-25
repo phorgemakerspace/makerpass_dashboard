@@ -1,3 +1,4 @@
+import { onboardingStatus } from '$lib/server/onboarding.js';
 import { error } from '@sveltejs/kit';
 import { learner } from '$lib/server/learning-routes.js';
 import { learnerCourse, study } from '$lib/server/lms.js';
@@ -8,7 +9,7 @@ export function load({ cookies,params,url }) {
 	const data = learnerCourse(member.id,params.course);
 	if (!data) error(404,'Course unavailable. Ask staff about the training requirement.');
 	const machine = url.searchParams.get('machine');
-	return { ...data, name:member.name, machine:/^[a-z0-9_-]{1,64}$/i.test(machine || '') ? machine : null };
+	return { ...data, onboarding: onboardingStatus(member.id)?.course === params.course, name:member.name, machine:/^[a-z0-9_-]{1,64}$/i.test(machine || '') ? machine : null };
 }
 
 export const actions = {

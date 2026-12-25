@@ -15,7 +15,7 @@
 	{#if !data.email}
 		<section class="panel stack max-w-md mx-auto">
 			<h1 class="heading">Sign in</h1>
-			<p class="muted">{data.display ? 'Sign in to use this resource. Scan the display again if the code expires.' : 'Use the email on your membership or ticket. Guests are welcome.'}</p>
+			<p class="muted">{data.display ? 'Signing in will automatically unlock the door or start your session if you have access and the code is still valid. Otherwise, scan the display again.' : 'Use the email on your membership or ticket. Guests are welcome.'}</p>
 			{#if !useCode && !form?.email}
 				<form class="stack" action="?/login" method="POST" use:enhance>
 					<input type="hidden" name="display" value={data.display || ''}/>
@@ -98,9 +98,10 @@
 						</details>
 					</section>
 				{/if}
-				<form class="panel stack" method="POST" action="?/consent" use:enhance>
-					<h2 class="subheading">Newsletter</h2>
-					<label class="muted"><input class="mr-2" type="checkbox" name="consent" value="yes" checked={data.subscribed}/>Email me news and upcoming classes. I can unsubscribe anytime.</label>
+				<form id="notifications" class="panel stack" method="POST" action="?/consent" use:enhance>
+					<h2 class="subheading">Email notifications</h2>
+					<label class="muted"><input class="mr-2" type="checkbox" name="consent" value="yes" checked={data.subscribed}/>Email me news, events and upcoming classes.</label>
+					<p class="muted">You can change this anytime. Account and ticket emails are separate.</p>
 					<button class="secondary">Save email preferences</button>
 				</form>
 			</div>

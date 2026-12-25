@@ -60,11 +60,10 @@ export const actions = {
 		const name = data.get('name');
 		const type = data.get('type');
 		const category = data.get('category') || null;
-		const mode = data.get('mode') || (data.get('manual_usage') === 'on' ? 'manual' : 'rfid');
-		if (!['qr','rfid','manual'].includes(mode) || (mode === 'manual' && type !== 'machine'))
+		const mode = data.get('mode') || (data.get('manual_usage') === 'on' ? 'manual' : 'qr');
+		if (!['qr','manual'].includes(mode) || (mode === 'manual' && type !== 'machine'))
 			return fail(400,{ error:'Choose a valid access method.' });
 		const manual = mode === 'manual';
-		const requireCardPresent = data.get('require_card_present') === 'on';
 
 		if (!name || !type) {
 			return fail(400, { error: 'Name and type are required' });
@@ -84,7 +83,6 @@ export const actions = {
 				type,
 				category,
 				manual_usage: manual, qr_access: mode === 'qr',
-				require_card_present: requireCardPresent
 			});
 			
 			return { success: true, message: 'Resource created successfully' };
@@ -104,6 +102,8 @@ export const actions = {
 
 		try {
 			const current = resourceDb.getById(id);
+			if (getDb().prepare('SELECT 1 FROM onboarding_policy WHERE door_id=?').get(id))
+				return fail(409,{error:'Change the front door in Settings before deleting this door.'});
 			if (current && (qrAccess.busy(current.resource_id) || logDb.getActiveSession(id)))
 				return fail(409,{ error:'End the session before deleting this resource.' });
 			resourceDb.delete(id);
@@ -121,11 +121,10 @@ export const actions = {
 		const name = data.get('name');
 		const type = data.get('type');
 		const category = data.get('category') || null;
-		const mode = data.get('mode') || (data.get('manual_usage') === 'on' ? 'manual' : 'rfid');
-		if (!['qr','rfid','manual'].includes(mode) || (mode === 'manual' && type !== 'machine'))
+		const mode = data.get('mode') || (data.get('manual_usage') === 'on' ? 'manual' : 'qr');
+		if (!['qr','manual'].includes(mode) || (mode === 'manual' && type !== 'machine'))
 			return fail(400,{ error:'Choose a valid access method.' });
 		const manual = mode === 'manual';
-		const requireCardPresent = data.get('require_card_present') === 'on';
 
 		if (!id || !name || !type) {
 			return fail(400, { error: 'ID, name and type are required' });
@@ -146,6 +145,8 @@ export const actions = {
 				return fail(404, { error: 'Resource not found' });
 			}
 
+			if (type !== 'door' && getDb().prepare('SELECT 1 FROM onboarding_policy WHERE door_id=? UNION ALL SELECT 1 FROM member_onboarding WHERE door_id=?').get(id,id))
+				return fail(409,{error:'This door is used for member onboarding and cannot become a machine.'});
 			const changed = type !== currentResource.type || manual !== !!currentResource.manual_usage ||
 				(mode === 'qr') !== !!currentResource.qr_access;
 			if (qrAccess.busy(currentResource.resource_id) || (changed && logDb.getActiveSession(id))) return fail(409, { error: 'End the active session before changing tracking.' });
@@ -156,7 +157,6 @@ export const actions = {
 				type,
 				category,
 				manual_usage: manual, qr_access: mode === 'qr',
-				require_card_present: requireCardPresent,
 				enabled: currentResource.enabled // Preserve current enabled status
 			});
 			

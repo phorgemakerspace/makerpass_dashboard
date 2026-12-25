@@ -9,7 +9,7 @@
 	export let data;
 
 	const staffLinks = [
-		['/', 'Dashboard'], ['/users', 'Members'], ['/events', 'Events'], ['/newsletters', 'Newsletters'], ['/training','Learning'],
+		['/', 'Dashboard'], ['/users', 'Members'], ['/events', 'Events'], ['/training','Learning'],
 		['/resources', 'Resources'], ['/maintenance', 'Maintenance'], ['/logs', 'Access Logs'], ['/settings', 'Settings']
 	];
 	const memberLinks = [['/community', 'Events'], ['/learning', 'Learning'], ['/account#tickets','My tickets'], ['/account', 'My account']];

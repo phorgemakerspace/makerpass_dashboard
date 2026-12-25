@@ -2,9 +2,32 @@
 	import { agreement } from '$lib/waiver-text.js';
 	import WaiverHistory from './WaiverHistory.svelte';
 	export let data;
+	$: entry = data.onboarding;
 </script>
-{#if data.waivers.pending.length || data.waivers.records.length}
+{#if entry?.assigned || entry?.approval_pending}
 	<section class="panel stack">
+		<h2 class="subheading">{entry.assigned ? entry.door : 'Member onboarding'}</h2>
+		{#if entry.assigned}
+			<div class="row"><span>Account password</span><span class="tag" class:good={entry.has_password}>{entry.has_password ? 'Created' : 'Set under Membership'}</span></div>
+			<div class="row"><span>{entry.title}</span>
+				{#if entry.trained}<span class="tag good">Certified</span>
+				{:else if entry.available}<a class="action" href="/learning/{entry.course}">Open safety course</a>
+				{:else}<span class="muted">Contact staff for training.</span>{/if}
+			</div>
+			<div class="row"><span>Required waivers</span>
+				{#if !entry.has_waiver_policy}<span class="muted">Waiting for staff to publish</span>
+				{:else if data.waivers.pending.some(w => w.required)}<a class="textlink" href="#waivers">Review and sign</a>
+				{:else}<span class="tag good">Signed</span>{/if}
+			</div>
+		{/if}
+		{#if entry.approval_pending}<p class="notice">Waiting for manager approval. You can finish your other steps now.</p>
+		{:else if entry.assigned && data.member.access === 'Enabled'}
+			<p class="notice">{entry.door_enabled ? 'Ready for entry. Scan the QR display at the door.' : 'The door is currently disabled. Contact staff.'}</p>
+		{/if}
+	</section>
+{/if}
+{#if data.waivers.pending.length || data.waivers.records.length}
+	<section id="waivers" class="panel stack scroll-mt-4">
 		<h2 class="subheading">My waivers</h2>
 		{#each data.waivers.pending as w}
 			<details class="border-t pt-3">

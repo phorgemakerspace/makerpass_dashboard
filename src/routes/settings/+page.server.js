@@ -1,9 +1,16 @@
+import { onboardingPolicy, savePolicy } from '$lib/server/onboarding.js';
+import { action } from '$lib/server/community.js';
+import { EventProblem } from '$lib/server/events.js';
+import { published, publish } from '$lib/server/waivers.js';
+import { template, saveWelcome, preview } from '$lib/server/welcome.js';
+import { mailReady } from '$lib/server/mail.js';
+
 import { saveBranding, defaultColors } from '$lib/server/branding.js';
 import { fail } from '@sveltejs/kit';
 import { adminDb, settingsDb, getDb } from '$lib/database.js';
 import { getStripeClient, syncMembers } from '$lib/server/stripe.js';
 
-export async function load() {
+export async function load({ url }) {
 	const admin = adminDb.getAdmin();
 	const retentionSettings = adminDb.getRetentionSettings();
 	const maintenanceThreshold = adminDb.getMaintenanceThreshold();
@@ -19,7 +26,13 @@ export async function load() {
 	};
 	
 	return {
-		apiKey: admin.api_key,
+		policy: onboardingPolicy(),
+		doors: getDb().prepare("SELECT id,name,enabled FROM resources WHERE type='door' AND qr_access=1 ORDER BY name").all(),
+		courses: getDb().prepare("SELECT course,title FROM courses WHERE status='published' ORDER BY title").all(),
+		waivers: published(), template: template(), mail: mailReady(),
+		sample: preview({ name: 'Alex' },url.origin),
+		pending: getDb().prepare(`SELECT waiver_id, COUNT(*) n FROM pending_waivers p JOIN users u ON u.id=p.member_id
+			WHERE u.archived_at IS NULL GROUP BY waiver_id`).all(),
 		adminId: admin.id,
 		accessLogRetentionDays: retentionSettings.accessLogRetentionDays,
 		maintenanceLogRetentionDays: retentionSettings.maintenanceLogRetentionDays,
@@ -31,6 +44,24 @@ export async function load() {
 }
 
 export const actions = {
+	onboarding: ({request}) => action(async () => savePolicy(await request.formData())),
+	publish: ({ request }) => action(async () => {
+		publish(await request.formData());
+		return { message: 'Waiver published. Members can sign it from My account.' };
+	}),
+	policy: ({ request }) => action(async () => {
+		const data = await request.formData();
+		const policy = data.get('policy');
+		if (!['required','optional','retire'].includes(policy)) throw new EventProblem('Select a policy.');
+		const result = getDb().prepare(`UPDATE waivers SET required=?,retired_at=CASE WHEN ? THEN CURRENT_TIMESTAMP END
+			WHERE id=? AND retired_at IS NULL`).run(Number(policy==='required'),Number(policy==='retire'),Number(data.get('id')));
+		if (!result.changes) throw new EventProblem('Waiver unavailable.');
+		return { message: 'Waiver policy updated.' };
+	}),
+	welcome: ({ request }) => action(async () => {
+		saveWelcome(await request.formData());
+		return { message: 'Welcome template saved.' };
+	}),
 	saveTheme: async ({ request }) => {
 		const error = await saveBranding(await request.formData());
 		if (error) return fail(400, { error });
@@ -40,23 +71,6 @@ export const actions = {
 	resetColors: () => {
 		adminDb.updateThemeColors(adminDb.getAdmin().id, defaultColors);
 		return { success: true, message: 'Theme colors reset. Your member logo is unchanged.' };
-	},
-
-	regenerateApiKey: async ({ request }) => {
-		const data = await request.formData();
-		const adminId = data.get('admin_id');
-
-		if (!adminId) {
-			return fail(400, { error: 'Admin ID is required' });
-		}
-
-		try {
-			adminDb.regenerateApiKey(adminId);
-			return { success: true, message: 'API key regenerated successfully' };
-		} catch (error) {
-			console.error('Regenerate API key error:', error);
-			return fail(500, { error: 'Failed to regenerate API key' });
-		}
 	},
 
 	updateRetentionSettings: async ({ request }) => {

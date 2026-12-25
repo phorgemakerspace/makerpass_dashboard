@@ -1,3 +1,4 @@
+import { notificationCount } from './notifications.js';
 import { DateTime } from 'luxon';
 import { adminDb, getDb, logDb, maintenanceDb } from '../database.js';
 import { calendarRange } from '../access-log.js';
@@ -19,7 +20,7 @@ export function directorReport(topic, days) {
 				COUNT(*) FILTER (WHERE cancel_at_period_end=1) AS ending,
 				COUNT(*) FILTER (WHERE created_at >= ?) AS recordsAddedInPeriod
 				FROM users WHERE archived_at IS NULL`).get(range.from),
-				newsletterSubscribers: db.prepare('SELECT COUNT(*) n FROM subscriptions WHERE enabled=1').get().n };
+				notificationRecipients: notificationCount() };
 		case 'events': {
 			const rows = events().filter(e => ['published','closed'].includes(e.status));
 			const brief = ({id,title,kind,starts_at,capacity,booked,attended}) =>

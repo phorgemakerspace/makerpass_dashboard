@@ -1,3 +1,5 @@
+import { migrateLearningFiles } from './server/learning-storage.js';
+
 // Keep existing member/course pairs. An old completion has no expiry unless staff revoke it.
 export function initializeLearning(db) {
 	const columns = db.pragma('table_info(training_completions)').map(c => c.name);
@@ -28,6 +30,20 @@ export function initializeLearning(db) {
 			content TEXT NOT NULL, passing INTEGER NOT NULL DEFAULT 80, practical INTEGER NOT NULL DEFAULT 0,
 			valid_days INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		);
+		CREATE TABLE IF NOT EXISTS course_edits (
+			course TEXT PRIMARY KEY REFERENCES courses(course) ON DELETE CASCADE, draft TEXT NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS learning_files (
+			id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL,
+			size INTEGER NOT NULL, received INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE TABLE IF NOT EXISTS course_files (
+			course TEXT NOT NULL REFERENCES courses(course) ON DELETE CASCADE,
+			file TEXT NOT NULL REFERENCES learning_files(id) ON DELETE CASCADE,
+			live INTEGER NOT NULL DEFAULT 0, draft INTEGER NOT NULL DEFAULT 0,
+			touched TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(course,file)
+		);
+		CREATE INDEX IF NOT EXISTS file_courses ON course_files(file);
 		CREATE TABLE IF NOT EXISTS course_progress (
 			member_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, course TEXT NOT NULL REFERENCES courses(course),
 			state TEXT NOT NULL CHECK(state IN ('studying','pending','returned','certified')),
@@ -54,12 +70,13 @@ export function initializeLearning(db) {
 				AND (s.expires_at IS NULL OR s.expires_at>CURRENT_TIMESTAMP)
 			WHERE r.type='machine' AND u.archived_at IS NULL;
 	`);
+	migrateLearningFiles(db);
 	db.prepare(`INSERT OR IGNORE INTO courses(course,title,summary,status,content)
 		VALUES('getting-started-v1','Using your MakerPass account',?,'published',?)`).run(
 		'Get to know your account and learn to log machine time. This introduction is for demonstration only.',
 		JSON.stringify({ modules: [{ title: 'Welcome', lessons: [{
 			title: 'Your account and the workshop',
-			body: 'Use My account to review waivers, manage newsletter preferences and find your tickets.\n\nAt a machine with a job label, scan the QR code after use and enter your actual run time in minutes. This helps staff plan maintenance.',
+			body: 'Use My account to review waivers, manage email notifications and find your tickets.\n\nAt a machine with a job label, scan the QR code after use and enter your actual run time in minutes. This helps staff plan maintenance.',
 			media: 'link', url: ''
 		}] }], quiz: [] })
 	);

@@ -174,7 +174,7 @@
 
 			<div class="mt-6">
 				<div class="text-xs text-gray-500 text-center">
-					<p class="mb-2">Sign in and open Settings to find the API key for your RFID controllers.</p>
+					<p class="mb-2">Sign in and open Resources to pair a QR display.</p>
 					<p>Make sure to save your credentials securely.</p>
 				</div>
 			</div>

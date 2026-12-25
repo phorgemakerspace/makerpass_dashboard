@@ -14,5 +14,6 @@ services:
       - MAIL_FROM
       - SCANNER_TOKEN
       - DIRECTOR_TOKEN
+      - NOTIFICATION_EMAILS_TOKEN
       - MEMBERSHIP_PRICE_ID
     restart: unless-stopped

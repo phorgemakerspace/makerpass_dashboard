@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
 process.env.DB_PATH = ':memory:';
-const { getDb, resourceDb } = await import('../src/lib/database.js');
+const { getDb, resourceDb, userDb, logDb } = await import('../src/lib/database.js');
 const { assignRoles, createCourse, editorCourse, roles, saveCourse, studio } = await import('../src/lib/server/courses.js');
 const { catalog, learnerCourse, study, reviewTraining, completions } = await import('../src/lib/server/lms.js');
 const { learner, staff } = await import('../src/lib/server/learning-routes.js');
 const { startSession } = await import('../src/lib/server/portal.js');
 const { configureTraining, updateTraining, memberTraining } = await import('../src/lib/server/training.js');
 const { saveMember } = await import('../src/lib/server/members.js');
-const { scanCard, previewCard } = await import('../src/lib/access.js');
+const { phoneDecision } = await import('../src/lib/access.js');
 const { submitJob } = await import('../src/lib/server/jobs.js');
 
 const db = getDb();
@@ -29,7 +29,7 @@ beforeEach(() => {
 		DELETE FROM resources; DELETE FROM users;`);
 	reader = resourceDb.create({type:'machine',name:'Mill'});
 	qr = resourceDb.create({type:'machine',manual_usage:true,name:'Saw'});
-	id = saveMember(form({name:'Learner',email:'student@example.org',rfid:'ABC12345',resource_permissions:reader.lastInsertRowid})).id;
+	id = saveMember(form({name:'Learner',email:'student@example.org',resource_permissions:reader.lastInsertRowid})).id;
 	instructor = { id:saveMember(form({name:'Teacher',email:'teacher@example.org'})).id, admin:false, instructor:true,creator:false,label:'Teacher' };
 	creator = { id:saveMember(form({name:'Author',email:'author@example.org'})).id, admin:false, instructor:false, creator:true };
 	key = createCourse(creator);
@@ -42,7 +42,7 @@ const decision = (actor,operation,extra={}) => db.transaction(() => reviewTraini
 function link() {
 	for (const machine of [reader,qr]) configureTraining(machine.resourceId,form({operation:'add',catalog:'yes',course:key}));
 }
-const granted = () => previewCard(reader.resourceId,'ABC12345').granted;
+const granted = () => phoneDecision(resourceDb.getById(reader.lastInsertRowid),userDb.getById(id)).granted;
 const job = () => submitJob(qr.resourceId,id,form({minutes:5,request_id:randomUUID()}));
 
 test('member sessions cannot gain administrator or self-review permissions, role changes take effect immediately', () => {
@@ -99,7 +99,7 @@ test('draft ownership, validation, publication locks, duplication, archive and r
 	assert.throws(() => saveCourse(admin,key,form({operation:'archive',revision:5})));
 });
 
-test('quiz, return, approval, expiry and revocation govern both readers and job forms', () => {
+test('quiz, return, approval, expiry and revocation govern both rotating QR and job forms', () => {
 	saveCourse(admin,key,setup());
 	link();
 	assert.equal(granted(),false);
@@ -125,7 +125,7 @@ test('quiz, return, approval, expiry and revocation govern both readers and job 
 	assert.throws(() => decision(instructor,'approve'));
 	assert.equal(granted(),true);
 	assert.equal(job(),true);
-	assert.equal(scanCard(reader.resourceId,'ABC12345',{manageSession:true}).type,'session_started');
+	const session = logDb.startSession(id,reader.lastInsertRowid).lastInsertRowid;
 	const old = completions(id)[0];
 	assert.equal(old.validity,'Valid');
 	assert.ok(old.expires_at);
@@ -133,7 +133,7 @@ test('quiz, return, approval, expiry and revocation govern both readers and job 
 	assert.equal(catalog(id).training[0].validity,'Expired');
 	assert.equal(granted(),false);
 	assert.equal(job(),false);
-	assert.equal(scanCard(reader.resourceId,'ABC12345',{manageSession:true}).type,'session_ended');
+	assert.ok(logDb.endSession(session,reader.lastInsertRowid,id));
 	advance('start');
 	assert.equal(course().progress.done,0);
 	decision(instructor,'manual',{note:'Equivalent certificate #7'});

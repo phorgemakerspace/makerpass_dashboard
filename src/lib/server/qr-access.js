@@ -8,6 +8,16 @@ const expired = 'This code has expired or was already used. Scan the current dis
 const offline = 'Controller offline. Check the local display and contact staff.';
 const unconfirmed = 'Controller did not confirm. Check the equipment locally and contact staff.';
 
+// Only direct browser scans and MakerPass navigations (including login) can
+// carry a code forward. Ignore speculative requests and embedded documents.
+export function acceptsScan(headers, isDataRequest) {
+	const site = headers.get('sec-fetch-site');
+	const destination = headers.get('sec-fetch-dest');
+	if (/prefetch|prerender/i.test([headers.get('purpose'),headers.get('sec-purpose')].join(' '))) return false;
+	if (isDataRequest) return site === 'same-origin' && destination === 'empty';
+	return (site === 'none' || site === 'same-origin') && destination === 'document';
+}
+
 export function displayOrigin() {
 	try {
 		const url = new URL(process.env.ORIGIN);
@@ -26,7 +36,7 @@ export function pairController(key) {
 }
 
 function audit(resource, user, success, reason) {
-	logDb.create({ resource_id:resource.id, user_id:user.id, user_name:user.name, access_method:'qr', rfid:'', success, reason });
+	logDb.create({ resource_id:resource.id, user_id:user.id, user_name:user.name, access_method:'qr', success, reason });
 }
 
 const send = (ws, data) => ws.send(JSON.stringify(data));
@@ -43,7 +53,7 @@ export class QrAccess {
 	connect(ws, { resource_id:key, controller_key:secret }) {
 		const origin = displayOrigin();
 		const r = typeof key === 'string' && resourceDb.getByResourceId(key);
-		if (!origin || !r?.qr_access || ws.qrKey || ws.isDevice || ws.isAdmin ||
+		if (!origin || !r?.qr_access || ws.qrKey ||
 			typeof secret !== 'string' || !/^[0-9a-f]{64}$/.test(secret) ||
 			!getDb().prepare('SELECT 1 FROM qr_controllers WHERE resource_id=? AND digest=?').get(r.id,digest(secret))) {
 			send(ws,{type:'auth_error',message:origin ? 'Invalid controller' : 'Configure HTTPS ORIGIN'});
@@ -168,7 +178,7 @@ export class QrAccess {
 						audit(r,user,false,decision.message);
 						return reject(decision.message);
 					}
-					logDb.startSession(user.id,r.id,'','qr');
+					logDb.startSession(user.id,r.id);
 					return { message:'Session started.' };
 				}
 				audit(r,user,true,'Door unlock confirmed');
